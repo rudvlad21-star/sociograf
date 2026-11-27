@@ -1,0 +1,245 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Социограф — Рабочее место педагога-психолога</title>
+    <link rel="stylesheet" href="styles.css">
+</head>
+<body class="theme-light">
+
+    <!-- ЭКРАН 1: ВЫБОР ПРОФИЛЯ -->
+    <div id="screen-profiles" class="screen active">
+        <div class="center-box">
+            <h1>Социограф</h1>
+            <p class="subtitle">Офлайн-система школьного психолога</p>
+
+            <div class="folder-box" id="folder-status-box">
+                <div id="folder-status-text">Рабочая папка не подключена</div>
+                <button class="btn btn-primary" onclick="AppStorage.selectWorkFolder()">📁 Выбрать рабочую папку</button>
+<button class="btn btn-outline" onclick="AppStorage.importJsonFile()">📥 Восстановить из файла (.json)</button>
+
+            </div>
+
+            <h3>Выберите профиль специалиста:</h3>
+            <div id="profiles-list" class="profiles-grid"></div>
+
+            <div class="add-profile-form">
+                <input type="text" id="new-profile-name" placeholder="ФИО психолога (напр. Иванова М.А.)">
+                <input type="text" id="new-profile-role" placeholder="Параллели (напр. 1-4 классы)">
+                <button class="btn btn-success" onclick="AppCore.createProfile()">+ Добавить профиль</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- ЭКРАН 2: РАБОЧИЙ СТОЛ -->
+    <div id="screen-dashboard" class="screen">
+        <header class="topbar">
+            <div class="topbar-left">
+                <span class="logo">Социограф</span>
+                <span class="badge" id="current-profile-badge">Профиль</span>
+            </div>
+         <div class="topbar-right">
+            <div style="position:relative;">
+                <input type="text" id="global-student-search" placeholder="🔍 Поиск ученика по ФИО..."
+                       oninput="AppCore.handleGlobalSearch(this.value)"
+                       style="width:220px; padding:6px 10px; border-radius:6px; border:1px solid var(--border); font-size:13px;">
+                <div id="global-search-results" style="display:none; position:absolute; right:0; top:36px; width:390px; max-width:92vw; max-height:360px; overflow-y:auto; background:var(--card); border:1.5px solid var(--primary); border-radius:8px; box-shadow:0 8px 24px rgba(0,0,0,0.18); z-index:999; padding:6px;"></div>
+            </div>
+            <span id="autosave-indicator" class="save-status">Сохранено</span>
+            <button class="btn btn-primary" onclick="AppCabinet.open()">📅 Мой кабинет</button>
+            <button class="btn btn-outline" onclick="AppStorage.manualSave()">💾 Сохранить</button>
+            <button class="btn btn-outline" onclick="AppCore.toggleSettingsModal(true)">⚙️ Настройки</button>
+            <button class="btn btn-outline" onclick="AppCore.logoutProfile()">👤 Сменить профиль</button>
+        </div>
+
+        </header>
+
+        <main class="container">
+            <div class="section-header">
+                <h2>Мои классы</h2>
+                <button class="btn btn-primary" onclick="AppCore.promptNewClass()">+ Создать класс</button>
+            </div>
+            <div id="classes-grid" class="classes-grid"></div>
+        </main>
+    </div>
+
+    <!-- ЭКРАН 3: РАБОТА С ВЫБРАННЫМ КЛАССОМ -->
+    <div id="screen-class" class="screen">
+        <header class="topbar">
+            <div class="topbar-left">
+                <button class="btn btn-outline" onclick="AppClasses.backToDashboard()">← К списку классов</button>
+                <span class="logo" id="class-title-header" style="margin-left:15px;">Класс</span>
+                <button class="btn btn-outline" style="margin-left:8px; padding:4px 8px;" onclick="AppClasses.renameCurrentClass()" title="Переименовать класс">✏️</button>
+            </div>
+            <div class="topbar-right">
+                <button class="btn btn-outline" onclick="AppCore.toggleSettingsModal(true)">⚙️ Настройки</button>
+            </div>
+        </header>
+
+        <nav class="class-tabs">
+            <button class="class-tab-btn active" data-tab="tab-students" onclick="AppClasses.switchTab('tab-students')">1. Список класса</button>
+            <button class="class-tab-btn" data-tab="tab-sociometry" onclick="AppClasses.switchTab('tab-sociometry')">2. Социометрия</button>
+            <button class="class-tab-btn" data-tab="tab-methods" onclick="AppClasses.switchTab('tab-methods')">3. Методики и бланки</button>
+            <button class="class-tab-btn" data-tab="tab-input" onclick="AppClasses.switchTab('tab-input')">4. Ввод результатов</button>
+            <button class="class-tab-btn" data-tab="tab-reports" onclick="AppClasses.switchTab('tab-reports')">5. Итоги и Отчёты</button>
+        </nav>
+
+        <main class="container">
+            <div id="tab-students" class="class-tab-pane active">
+                <div class="toolbar-row">
+                    <button class="btn btn-primary" onclick="document.getElementById('modal-import').classList.add('open')">
+                        📥 Загрузить список из Excel
+                    </button>
+
+                    <div class="inline-add">
+                        <input type="text" id="manual-student-fio" placeholder="Фамилия Имя (добавить вручную)">
+                        <button class="btn btn-success" onclick="AppClasses.addStudentManual()">+ Добавить</button>
+                    </div>
+
+                    <label style="font-size:13px; cursor:pointer;">
+                        <input type="checkbox" id="toggle-archived" onchange="AppClasses.renderStudentsTable()"> Показать выбывших
+                    </label>
+                </div>
+
+                <table class="data-table">
+                    <thead>
+                        <tr>
+                            <th width="50">№</th>
+                            <th>Фамилия Имя (нажмите для открытия карты)</th>
+                            <th width="80">Пол</th>
+                            <th>Пометка</th>
+                            <th width="60"></th>
+                        </tr>
+                    </thead>
+                    <tbody id="students-tbody"></tbody>
+                </table>
+            </div>
+
+            <div id="tab-sociometry" class="class-tab-pane"></div>
+            <div id="tab-methods" class="class-tab-pane"><p>Модуль «Методики» подключим на Шаге 5.</p></div>
+            <div id="tab-input" class="class-tab-pane"><p>Модуль «Ввод результатов» подключим на Шаге 6.</p></div>
+            <div id="tab-reports" class="class-tab-pane"><p>Модуль «Отчёты» подключим на Шаге 7.</p></div>
+        </main>
+    </div>
+    <!-- ВЫЕЗЖАЮЩАЯ КАРТА РЕБЁНКА -->
+    <div id="student-drawer" class="drawer">
+        <div class="drawer-header">
+            <h3>Карта ребёнка</h3>
+            <button class="close-btn" onclick="AppClasses.closeStudentCard()">✖</button>
+        </div>
+        <div class="drawer-body">
+            <label>Фамилия Имя (полностью):
+                <input type="text" id="card-student-fio">
+            </label>
+            <label>Пол:
+                <select id="card-student-gender">
+                    <option value="М">Мальчик (М)</option>
+                    <option value="Ж">Девочка (Ж)</option>
+                </select>
+            </label>
+            <label>Краткая метка в списке (ОВЗ, Новенький, Риск):
+                <input type="text" id="card-student-note">
+            </label>
+            <label>Заметки психолога:
+                <textarea id="card-student-history" rows="5"></textarea>
+            </label>
+        </div>
+        <div class="drawer-footer">
+            <button class="btn btn-primary" onclick="AppClasses.saveStudentCard()">Сохранить карту</button>
+        </div>
+    </div>
+
+    <!-- МОДАЛЬНОЕ ОКНО: ИМПОРТ ИЗ EXCEL -->
+    <div id="modal-import" class="modal">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h3>Загрузка списка класса из Excel</h3>
+                <button class="close-btn" onclick="document.getElementById('modal-import').classList.remove('open')">✖</button>
+            </div>
+            <div class="settings-section">
+                <h4>Способ 1 (Самый быстрый): Копировать → Вставить</h4>
+                <small style="color:var(--muted)">Откройте журнал в Excel, выделите столбец с фамилиями (можно вместе с номерами), нажмите <b>Ctrl+C</b> и вставьте сюда (<b>Ctrl+V</b>):</small>
+                <textarea id="paste-students-area" rows="7" placeholder="1   Авакян Георгий&#10;2   Валькова Мария&#10;3   Ведутенко Виктория"></textarea>
+                <button class="btn btn-primary" onclick="AppClasses.importFromPaste()">Распознать и загрузить список</button>
+            </div>
+            <div class="settings-section" style="border:none; margin:0; padding:0;">
+                <h4>Способ 2: Через файл CSV</h4>
+                <small style="color:var(--muted)">В Excel нажмите «Сохранить как → CSV (разделители - запятые)» и выберите файл:</small>
+                <input type="file" accept=".csv" onchange="AppClasses.handleCsvUpload(event)">
+            </div>
+        </div>
+    </div>
+
+    <!-- МОДАЛЬНОЕ ОКНО: НАСТРОЙКИ -->
+    <div id="modal-settings" class="modal">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h3>Настройки приложения и профиля</h3>
+                <button class="close-btn" onclick="AppCore.toggleSettingsModal(false)">✖</button>
+            </div>
+            
+            <div class="settings-section">
+                <h4>1. Внешний вид и тема</h4>
+                <select id="setting-theme" onchange="AppCore.applySettingsFromUI()">
+                    <option value="theme-light">Светлая (стандартная)</option>
+                    <option value="theme-pastel">Мягкая пастельная (для глаз)</option>
+                    <option value="theme-dark">Тёмная</option>
+                    <option value="theme-contrast">Высококонтрастная</option>
+                </select>
+            </div>
+
+            <div class="settings-section">
+                <h4>2. Формат отображения имён детей</h4>
+                <label>Порядок слов:
+                    <select id="setting-fio-order" onchange="AppCore.applySettingsFromUI()">
+                        <option value="fam-name">Фамилия Имя (Иванов Иван)</option>
+                        <option value="name-fam">Имя Фамилия (Иван Иванов)</option>
+                    </select>
+                </label>
+                <label>Сокращение фамилии:
+                    <select id="setting-fam-len" onchange="AppCore.applySettingsFromUI()">
+                        <option value="0">Показывать полностью (Иванов)</option>
+                        <option value="1">Только первая буква (И.)</option>
+                        <option value="3">Первые 3 буквы (Ива...)</option>
+                        <option value="4">Первые 4 буквы (Иван...)</option>
+                    </select>
+                </label>
+            </div>
+
+            <div class="settings-section">
+                <h4>3. Автосохранение в папку</h4>
+                <select id="setting-autosave" onchange="AppCore.applySettingsFromUI()">
+                    <option value="on-change">Сразу при каждом изменении</option>
+                    <option value="3">Каждые 3 минуты</option>
+                    <option value="10">Каждые 10 минут</option>
+                    <option value="off">Отключено (только вручную)</option>
+                </select>
+                <div style="margin-top: 10px;">
+                    <button class="btn btn-outline" onclick="AppStorage.createBackup()">📦 Создать копию в папку «Резерв»</button>
+                </div>
+            </div>
+
+            <div class="modal-footer">
+                <button class="btn btn-primary" onclick="AppCore.toggleSettingsModal(false)">Готово</button>
+            </div>
+        </div>
+    </div>
+
+    <div id="custom-tooltip" class="tooltip"></div>
+
+    <script src="storage.js"></script>
+    <script src="classes.js"></script>
+    <script src="sociometry.js"></script>
+    <script src="sociogram.js"></script>
+    <script src="methods_db.js"></script>
+    <script src="methods.js"></script>
+    <script src="results_input.js"></script>
+    <script src="reports.js"></script>
+    <script src="cabinet_db.js"></script>
+    <script src="cabinet.js"></script>
+    <script src="app.js"></script>
+</body>
+</html>
+
+
