@@ -4,6 +4,7 @@ const AppStorage = {
     dbName: 'SociografFS_DB',
     yaApiBase: 'https://yandex.net',
     yaBaseFolder: 'disk:/Социограф/',
+    ghApiBase: 'https://github.com',
     autosaveTimer: null,
     snapshotTimer: null,
     presenceTimer: null,
@@ -12,9 +13,30 @@ const AppStorage = {
         return Boolean(window.SOCIOGRAF_OFFLINE_ONLY);
     },
 
+    getGhToken() {
+        return this.isOfflineMode() ? '' : (localStorage.getItem('sociograf_gh_token') || '');
+    },
+
+    setGhToken(t) {
+        if (this.isOfflineMode()) return;
+        const clean = (t || '').trim();
+        if (clean) localStorage.setItem('sociograf_gh_token', clean);
+        else localStorage.removeItem('sociograf_gh_token');
+    },
+
+    getGhGistId() {
+        return this.isOfflineMode() ? '' : (localStorage.getItem('sociograf_gh_gist_id') || '');
+    },
+
+    setGhGistId(id) {
+        if (this.isOfflineMode()) return;
+        const clean = (id || '').trim();
+        if (clean) localStorage.setItem('sociograf_gh_gist_id', clean);
+        else localStorage.removeItem('sociograf_gh_gist_id');
+    },
+
     getYaToken() {
-        if (this.isOfflineMode()) return '';
-        return localStorage.getItem('sociograf_ya_token') || '';
+        return this.isOfflineMode() ? '' : (localStorage.getItem('sociograf_ya_token') || '');
     },
 
     setYaToken(token) {
@@ -31,28 +53,53 @@ const AppStorage = {
         if (colorVar) badge.style.color = colorVar;
     },
 
-    async connectYandexDisk() {
-        if (this.isOfflineMode()) {
-            alert("Вы работаете в автономной офлайн-версии. Облако Яндекс.Диска здесь отключено для работы без интернета.");
+    async connectGitHubCloud() {
+        if (this.isOfflineMode()) return;
+        const curToken = this.getGhToken();
+        const enteredToken = prompt(
+            "ШАГ 1. Вставьте токен GitHub с правом 'gist' (начинается с ghp_...):",
+            curToken
+        );
+        if (enteredToken === null) return;
+        const cleanToken = enteredToken.trim();
+        if (!cleanToken) {
+            this.setGhToken('');
+            this.setGhGistId('');
+            this.updateCloudUI(false);
             return;
         }
+        this.setGhToken(cleanToken);
+
+        const curGist = this.getGhGistId();
+        const enteredGist = prompt(
+            "ШАГ 2. Если подключаетесь к уже созданной базе школы — вставьте ID Gist.\n" +
+            "Если создаёте новую базу впервые — оставьте пустым и нажмите ОК:",
+            curGist
+        );
+        if (enteredGist !== null && enteredGist.trim()) {
+            this.setGhGistId(enteredGist.trim());
+        }
+
+        await this.syncAllFromCloud(true);
+    },
+
+    async connectYandexDisk() {
+        if (this.isOfflineMode()) return;
         const current = this.getYaToken();
         const entered = prompt(
-            "Подключение к общему облаку Яндекс.Диска:\n\n" +
-            "Вставьте ваш OAuth-токен (начинается с y0_...):",
+            "Подключение зеркала резервных копий на Яндекс.Диске:\n" +
+            "Вставьте OAuth-токен Яндекса (начинается с y0_...):",
             current
         );
         if (entered === null) return;
         const clean = entered.trim();
-        if (!clean) {
-            this.setYaToken('');
-            this.updateCloudUI(false);
-            return;
-        }
         this.setYaToken(clean);
-        await this.syncAllFromYandex(true);
+        if (clean) {
+            await this.mirrorToYandex(AppCore.getCurrentProfile());
+            alert("Зеркало резервных копий на Яндекс.Диске подключено!");
+        }
+        this.updateCloudUI(Boolean(this.getGhToken() || this.getYaToken()));
     },
-
     mergeClassesArrays(localArr, remoteArr) {
         const map = new Map();
         (remoteArr || []).forEach(rc => map.set(rc.id, JSON.parse(JSON.stringify(rc))));
@@ -98,72 +145,82 @@ const AppStorage = {
 
         return Array.from(map.values());
     },
-    async syncAllFromYandex(showAlert = false) {
+
+    async findOrCreateGist(token) {
+        let gistId = this.getGhGistId();
+        const headers = {
+            Authorization: `Bearer ${token}`,
+            Accept: 'application/vnd.github+json'
+        };
+
+        if (gistId) {
+            const check = await fetch(`${this.ghApiBase}/${gistId}`, { headers });
+            if (check.ok) return await check.json();
+        }
+
+        const listRes = await fetch(`${this.ghApiBase}?per_page=50`, { headers });
+        if (!listRes.ok) throw new Error('Неверный токен GitHub или нет права gist');
+        const list = await listRes.json();
+        const existing = list.find(g => g.description === 'Sociograf_School_Cloud_DB' && g.files && g.files['shared_classes.json']);
+        if (existing) {
+            this.setGhGistId(existing.id);
+            const fullRes = await fetch(`${this.ghApiBase}/${existing.id}`, { headers });
+            if (fullRes.ok) return await fullRes.json();
+        }
+
+        const createRes = await fetch(this.ghApiBase, {
+            method: 'POST',
+            headers: { ...headers, 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                description: 'Sociograf_School_Cloud_DB',
+                public: false,
+                files: {
+                    'shared_classes.json': {
+                        content: JSON.stringify(AppCore.getSharedClasses(), null, 2)
+                    }
+                }
+            })
+        });
+        if (!createRes.ok) throw new Error('Не удалось создать закрытую базу Gist');
+        const created = await createRes.json();
+        this.setGhGistId(created.id);
+        return created;
+    },
+
+    async syncAllFromCloud(showAlert = false) {
         if (this.isOfflineMode()) return;
-        const token = this.getYaToken();
-        if (!token) {
-            this.updateCloudUI(false);
+        const ghToken = this.getGhToken();
+        if (!ghToken) {
+            this.updateCloudUI(Boolean(this.getYaToken()));
             return;
         }
 
         try {
-            this.updateSaveBadge('⏳ Синхронизация с Яндекс.Диском...', 'var(--primary)');
+            this.updateSaveBadge('⏳ Синхронизация с облаком...', 'var(--primary)');
+            const gist = await this.findOrCreateGist(ghToken);
+            const files = gist.files || {};
 
-            await fetch(`${this.yaApiBase}?path=${encodeURIComponent('disk:/Социограф')}`, {
-                method: 'PUT',
-                headers: { Authorization: `OAuth ${token}` }
-            }).catch(() => {});
-
-            const listUrl = `${this.yaApiBase}?path=${encodeURIComponent(this.yaBaseFolder)}&limit=100`;
-            const listRes = await fetch(listUrl, { headers: { Authorization: `OAuth ${token}` } });
-            if (!listRes.ok) {
-                throw new Error('Неверный токен или нет доступа к Яндекс.Диску');
-            }
-
-            const meta = await listRes.json();
-            const items = (meta._embedded && meta._embedded.items) || [];
-
-            const sharedItem = items.find(it => it.type === 'file' && it.name === 'shared_classes.json');
-            if (sharedItem) {
-                const dl = await fetch(`${this.yaApiBase}/download?path=${encodeURIComponent(sharedItem.path)}`, {
-                    headers: { Authorization: `OAuth ${token}` }
-                });
-                if (dl.ok) {
-                    const { href } = await dl.json();
-                    const sRes = await fetch(href, { referrerPolicy: 'no-referrer' });
-                    if (sRes.ok) {
-                        const remoteClasses = await sRes.json();
-                        if (Array.isArray(remoteClasses)) {
-                            AppCore.data.sharedClasses = this.mergeClassesArrays(AppCore.getSharedClasses(), remoteClasses);
-                        }
-                    }
+            if (files['shared_classes.json'] && files['shared_classes.json'].content) {
+                const remoteClasses = JSON.parse(files['shared_classes.json'].content);
+                if (Array.isArray(remoteClasses)) {
+                    AppCore.data.sharedClasses = this.mergeClassesArrays(AppCore.getSharedClasses(), remoteClasses);
                 }
             }
 
-            const profileFiles = items.filter(it => it.type === 'file' && it.name.startsWith('profile_') && it.name.endsWith('.json'));
-            for (const pf of profileFiles) {
-                const dl = await fetch(`${this.yaApiBase}/download?path=${encodeURIComponent(pf.path)}`, {
-                    headers: { Authorization: `OAuth ${token}` }
-                });
-                if (dl.ok) {
-                    const { href } = await dl.json();
-                    const pRes = await fetch(href, { referrerPolicy: 'no-referrer' });
-                    if (pRes.ok) {
-                        const remProf = await pRes.json();
+            Object.keys(files).forEach(fname => {
+                if (fname.startsWith('profile_') && fname.endsWith('.json') && files[fname].content) {
+                    try {
+                        const remProf = JSON.parse(files[fname].content);
                         if (remProf && remProf.id) {
                             const idx = AppCore.data.profiles.findIndex(p => p.id === remProf.id);
-                            if (idx === -1) {
-                                AppCore.data.profiles.push(remProf);
-                            } else {
-                                const locProf = AppCore.data.profiles[idx];
-                                if ((remProf.updatedAt || 0) >= (locProf.updatedAt || 0)) {
-                                    AppCore.data.profiles[idx] = remProf;
-                                }
+                            if (idx === -1) AppCore.data.profiles.push(remProf);
+                            else if ((remProf.updatedAt || 0) >= (AppCore.data.profiles[idx].updatedAt || 0)) {
+                                AppCore.data.profiles[idx] = remProf;
                             }
                         }
-                    }
+                    } catch (e) {}
                 }
-            }
+            });
 
             AppCore.migrateSharedClasses();
             AppCore.applySettings();
@@ -176,73 +233,156 @@ const AppStorage = {
             this.updateCloudUI(true);
             this.startPresenceLoop();
 
-            if (showAlert) alert('Яндекс.Диск успешно подключён! Общая школьная база классов и профили синхронизированы.');
+            if (showAlert) {
+                alert(`Облако подключено!\nID общей базы (Gist ID): ${gist.id}\n\nПередайте этот Gist ID и токен коллегам для совместной работы.`);
+            }
         } catch (err) {
-            console.error('Ошибка синхронизации Яндекс.Диска:', err);
+            console.error('Ошибка облачной синхронизации:', err);
             this.updateSaveBadge('⚠️ Ошибка облака', 'var(--danger)');
             this.updateCloudUI(false);
-            if (showAlert) alert('Ошибка подключения к Яндекс.Диску: ' + err.message);
+            if (showAlert) alert('Ошибка подключения к облаку: ' + err.message);
         }
     },
-
-    async syncSmartToYandex(targetProfile = null) {
+    async syncSmartToCloud(targetProfile = null) {
         if (this.isOfflineMode()) return;
-        const token = this.getYaToken();
-        if (!token) return;
+        const ghToken = this.getGhToken();
+        const prof = targetProfile || AppCore.getCurrentProfile();
 
-        try {
-            const prof = targetProfile || AppCore.getCurrentProfile();
-            const sharedPath = `${this.yaBaseFolder}shared_classes.json`;
+        if (ghToken) {
+            try {
+                const gist = await this.findOrCreateGist(ghToken);
+                const files = gist.files || {};
 
-            const dl = await fetch(`${this.yaApiBase}/download?path=${encodeURIComponent(sharedPath)}`, {
-                headers: { Authorization: `OAuth ${token}` }
-            });
-            if (dl.ok) {
-                const { href } = await dl.json();
-                const remRes = await fetch(href, { referrerPolicy: 'no-referrer' });
-                if (remRes.ok) {
-                    const remClasses = await remRes.json();
+                if (files['shared_classes.json'] && files['shared_classes.json'].content) {
+                    const remClasses = JSON.parse(files['shared_classes.json'].content);
                     if (Array.isArray(remClasses)) {
                         AppCore.data.sharedClasses = this.mergeClassesArrays(AppCore.getSharedClasses(), remClasses);
                     }
                 }
-            }
 
-            const upShared = await fetch(`${this.yaApiBase}/upload?path=${encodeURIComponent(sharedPath)}&overwrite=true`, {
-                headers: { Authorization: `OAuth ${token}` }
-            });
-            if (upShared.ok) {
-                const { href } = await upShared.json();
-                await fetch(href, {
-                    method: 'PUT',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify(AppCore.getSharedClasses(), null, 2)
+                const patchFiles = {
+                    'shared_classes.json': {
+                        content: JSON.stringify(AppCore.getSharedClasses(), null, 2)
+                    }
+                };
+
+                if (prof) {
+                    prof.updatedAt = Date.now();
+                    const profCopy = JSON.parse(JSON.stringify(prof));
+                    delete profCopy.classes;
+                    patchFiles[`profile_${prof.id}.json`] = {
+                        content: JSON.stringify(profCopy, null, 2)
+                    };
+                }
+
+                const res = await fetch(`${this.ghApiBase}/${gist.id}`, {
+                    method: 'PATCH',
+                    headers: {
+                        Authorization: `Bearer ${ghToken}`,
+                        Accept: 'application/vnd.github+json',
+                        'Content-Type': 'application/json'
+                    },
+                    body: JSON.stringify({ files: patchFiles })
                 });
-            }
 
-            if (prof) {
-                prof.updatedAt = Date.now();
-                const profCopy = JSON.parse(JSON.stringify(prof));
-                delete profCopy.classes;
-                const profPath = `${this.yaBaseFolder}profile_${prof.id}.json`;
-                const upProf = await fetch(`${this.yaApiBase}/upload?path=${encodeURIComponent(profPath)}&overwrite=true`, {
+                if (res.ok) {
+                    const now = new Date().toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+                    this.updateSaveBadge(`☁️ В облако (${now})`, 'var(--success)');
+                }
+            } catch (err) {
+                this.updateSaveBadge('⚠️ Нет связи с GitHub', 'var(--danger)');
+            }
+        }
+
+        if (this.getYaToken()) {
+            await this.mirrorToYandex(prof);
+        }
+    },
+
+    async mirrorToYandex(targetProfile = null) {
+        const token = this.getYaToken();
+        if (!token || this.isOfflineMode()) return;
+        try {
+            await fetch(`${this.yaApiBase}?path=${encodeURIComponent('disk:/Социограф')}`, {
+                method: 'PUT',
+                headers: { Authorization: `OAuth ${token}` }
+            }).catch(() => {});
+
+            const uploadOne = async (filename, objData) => {
+                const fullPath = `${this.yaBaseFolder}${filename}`;
+                const up = await fetch(`${this.yaApiBase}/upload?path=${encodeURIComponent(fullPath)}&overwrite=true`, {
                     headers: { Authorization: `OAuth ${token}` }
                 });
-                if (upProf.ok) {
-                    const { href } = await upProf.json();
+                if (up.ok) {
+                    const { href } = await up.json();
                     await fetch(href, {
                         method: 'PUT',
                         headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify(profCopy, null, 2)
+                        body: JSON.stringify(objData, null, 2)
                     });
                 }
-            }
+            };
 
-            const now = new Date().toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
-            this.updateSaveBadge(`☁️ В облако (${now})`, 'var(--success)');
-        } catch (err) {
-            this.updateSaveBadge('⚠️ Нет связи с облаком', 'var(--danger)');
-        }
+            await uploadOne('shared_classes.json', AppCore.getSharedClasses());
+            const prof = targetProfile || AppCore.getCurrentProfile();
+            if (prof) {
+                const profCopy = JSON.parse(JSON.stringify(prof));
+                delete profCopy.classes;
+                await uploadOne(`profile_${prof.id}.json`, profCopy);
+            }
+            if (!this.getGhToken()) {
+                const now = new Date().toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+                this.updateSaveBadge(`☁️ На Яндекс.Диск (${now})`, 'var(--success)');
+            }
+        } catch (err) {}
+    },
+
+    startPresenceLoop() {
+        if (this.isOfflineMode() || !this.getGhToken()) return;
+        if (this.presenceTimer) clearInterval(this.presenceTimer);
+        this.updatePresence();
+        this.presenceTimer = setInterval(() => this.updatePresence(), 45000);
+    },
+
+    async updatePresence() {
+        const ghToken = this.getGhToken();
+        const prof = AppCore.getCurrentProfile();
+        const badge = document.getElementById('online-peers-badge');
+        if (!ghToken || !badge) return;
+
+        try {
+            const gist = await this.findOrCreateGist(ghToken);
+            const files = gist.files || {};
+            let presMap = {};
+            if (files['presence.json'] && files['presence.json'].content) {
+                try { presMap = JSON.parse(files['presence.json'].content) || {}; } catch (e) {}
+            }
+            if (prof) {
+                presMap[prof.id] = { name: prof.name, ts: Date.now() };
+                await fetch(`${this.ghApiBase}/${gist.id}`, {
+                    method: 'PATCH',
+                    headers: {
+                        Authorization: `Bearer ${ghToken}`,
+                        Accept: 'application/vnd.github+json',
+                        'Content-Type': 'application/json'
+                    },
+                    body: JSON.stringify({
+                        files: { 'presence.json': { content: JSON.stringify(presMap) } }
+                    })
+                });
+            }
+            const now = Date.now();
+            const activeNames = Object.values(presMap)
+                .filter(p => p && p.name && (now - (p.ts || 0) < 120000))
+                .map(p => p.name.split(' ').slice(0, 2).join(' '));
+
+            if (activeNames.length > 0) {
+                badge.style.display = 'inline-block';
+                badge.textContent = `🟢 В сети: ${activeNames.join(', ')}`;
+            } else {
+                badge.style.display = 'none';
+            }
+        } catch (err) {}
     },
     startHourlySnapshotLoop() {
         if (this.snapshotTimer) clearInterval(this.snapshotTimer);
@@ -271,8 +411,7 @@ const AppStorage = {
 
             await new Promise((resolve) => {
                 const tx = db.transaction('snapshots', 'readwrite');
-                const store = tx.objectStore('snapshots');
-                store.put(record);
+                tx.objectStore('snapshots').put(record);
                 tx.oncomplete = () => resolve();
                 tx.onerror = () => resolve();
             });
@@ -364,77 +503,14 @@ const AppStorage = {
         AppCore.saveLocal();
         AppCore.renderProfiles();
         if (AppCore.currentProfileId) AppCore.renderDashboard();
-        if (!this.isOfflineMode() && this.getYaToken()) {
-            await this.syncSmartToYandex(AppCore.getCurrentProfile());
+        if (!this.isOfflineMode() && (this.getGhToken() || this.getYaToken())) {
+            await this.syncSmartToCloud(AppCore.getCurrentProfile());
         }
+        if (this.dirHandle) await this.saveToFolder();
         document.getElementById('modal-snapshots')?.remove();
         alert(`База успешно восстановлена на ${found.label}!`);
     },
 
-    startPresenceLoop() {
-        if (this.isOfflineMode()) return;
-        if (this.presenceTimer) clearInterval(this.presenceTimer);
-        this.updatePresence();
-        this.presenceTimer = setInterval(() => this.updatePresence(), 45000);
-    },
-
-    async updatePresence() {
-        if (this.isOfflineMode()) return;
-        const token = this.getYaToken();
-        const prof = AppCore.getCurrentProfile();
-        const badge = document.getElementById('online-peers-badge');
-        if (!token || !badge) return;
-
-        try {
-            if (prof) {
-                const pPath = `${this.yaBaseFolder}presence_${prof.id}.json`;
-                const up = await fetch(`${this.yaApiBase}/upload?path=${encodeURIComponent(pPath)}&overwrite=true`, {
-                    headers: { Authorization: `OAuth ${token}` }
-                });
-                if (up.ok) {
-                    const { href } = await up.json();
-                    await fetch(href, {
-                        method: 'PUT',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ id: prof.id, name: prof.name, ts: Date.now() })
-                    });
-                }
-            }
-
-            const listRes = await fetch(`${this.yaApiBase}?path=${encodeURIComponent(this.yaBaseFolder)}&limit=50`, {
-                headers: { Authorization: `OAuth ${token}` }
-            });
-            if (!listRes.ok) return;
-            const meta = await listRes.json();
-            const items = (meta._embedded && meta._embedded.items) || [];
-            const presFiles = items.filter(it => it.name.startsWith('presence_') && it.name.endsWith('.json'));
-
-            const activeNames = [];
-            const now = Date.now();
-            for (const pf of presFiles) {
-                const dl = await fetch(`${this.yaApiBase}/download?path=${encodeURIComponent(pf.path)}`, {
-                    headers: { Authorization: `OAuth ${token}` }
-                });
-                if (dl.ok) {
-                    const { href } = await dl.json();
-                    const dRes = await fetch(href, { referrerPolicy: 'no-referrer' });
-                    if (dRes.ok) {
-                        const info = await dRes.json();
-                        if (info && info.name && (now - (info.ts || 0) < 120000)) {
-                            activeNames.push(info.name.split(' ').slice(0, 2).join(' '));
-                        }
-                    }
-                }
-            }
-
-            if (activeNames.length > 0) {
-                badge.style.display = 'inline-block';
-                badge.textContent = `🟢 В сети: ${activeNames.join(', ')}`;
-            } else {
-                badge.style.display = 'none';
-            }
-        } catch (err) {}
-    },
     updateCloudUI(connected) {
         const box = document.getElementById('folder-status-box');
         if (!box) return;
@@ -449,34 +525,44 @@ const AppStorage = {
             return;
         }
 
-        const hasToken = Boolean(this.getYaToken());
-        if (connected && hasToken) {
+        const hasGh = Boolean(this.getGhToken());
+        const hasYa = Boolean(this.getYaToken());
+        const gistId = this.getGhGistId();
+
+        if (connected && hasGh) {
             box.style.borderColor = 'var(--success)';
             box.innerHTML = `
-                <div style="color:var(--success); font-weight:600; margin-bottom:8px;">☁️ Яндекс.Диск подключён (пофайловая синхронизация)</div>
-                <div style="display:flex; gap:8px; justify-content:center; flex-wrap:wrap;">
-                    <button class="btn btn-outline" style="font-size:12px; padding:5px 10px;" onclick="AppStorage.syncAllFromYandex(true)">🔄 Обновить из облака</button>
-                    <button class="btn btn-outline" style="font-size:12px; padding:5px 10px;" onclick="AppStorage.connectYandexDisk()">🔑 Сменить токен</button>
-                    <button class="btn btn-outline" style="font-size:12px; padding:5px 10px;" onclick="AppStorage.importJsonFile()">📥 Импорт (.json)</button>
+                <div style="color:var(--success); font-weight:600; margin-bottom:4px;">☁️ Облако GitHub Gist подключено ${hasYa ? '+ Зеркало Яндекс.Диск' : ''}</div>
+                ${gistId ? `<div style="font-size:11.5px; color:var(--muted); margin-bottom:8px;">ID базы школы (Gist ID): <code style="user-select:all;">${gistId}</code></div>` : ''}
+                <div style="display:flex; gap:6px; justify-content:center; flex-wrap:wrap;">
+                    <button class="btn btn-outline" style="font-size:12px; padding:5px 9px;" onclick="AppStorage.syncAllFromCloud(true)">🔄 Обновить из облака</button>
+                    <button class="btn btn-outline" style="font-size:12px; padding:5px 9px;" onclick="AppStorage.connectGitHubCloud()">🔑 Настроить GitHub</button>
+                    <button class="btn btn-outline" style="font-size:12px; padding:5px 9px;" onclick="AppStorage.connectYandexDisk()">🟡 ${hasYa ? 'Яндекс.Диск (ОК)' : '+ Зеркало Яндекс'}</button>
+                    <button class="btn btn-outline" style="font-size:12px; padding:5px 9px;" onclick="AppStorage.selectWorkFolder()">📁 ${this.dirHandle ? 'Папка: ' + this.dirHandle.name : '+ Папка на ПК'}</button>
+                    <button class="btn btn-outline" style="font-size:12px; padding:5px 9px;" onclick="AppStorage.importJsonFile()">📥 Импорт (.json)</button>
                 </div>`;
         } else {
             box.innerHTML = `
                 <div style="display:flex; gap:8px; justify-content:center; flex-wrap:wrap;">
-                    <button class="btn btn-primary" onclick="AppStorage.connectYandexDisk()">☁️ Подключить Яндекс.Диск (по токену)</button>
+                    <button class="btn btn-primary" onclick="AppStorage.connectGitHubCloud()">☁️ Подключить облако GitHub</button>
+                    <button class="btn btn-outline" onclick="AppStorage.connectYandexDisk()">🟡 ${hasYa ? 'Яндекс.Диск (ОК)' : '+ Зеркало Яндекс.Диск'}</button>
                     <button class="btn btn-outline" onclick="AppStorage.selectWorkFolder()">📁 Выбрать папку на ПК</button>
                     <button class="btn btn-outline" onclick="AppStorage.importJsonFile()">📥 Восстановить из (.json)</button>
                 </div>`;
         }
     },
-
     setupAutosave(mode) {
         if (this.autosaveTimer) clearInterval(this.autosaveTimer);
         const mins = Number(mode);
         if (!isNaN(mins) && mins > 0) {
-            this.autosaveTimer = setInterval(() => {
+            this.autosaveTimer = setInterval(async () => {
                 const prof = AppCore.getCurrentProfile();
-                if (!this.isOfflineMode() && this.getYaToken()) this.syncSmartToYandex(prof);
-                else if (this.dirHandle) this.saveToFolder();
+                if (!this.isOfflineMode() && (this.getGhToken() || this.getYaToken())) {
+                    await this.syncSmartToCloud(prof);
+                }
+                if (this.dirHandle) {
+                    await this.saveToFolder();
+                }
             }, mins * 60 * 1000);
         }
     },
@@ -517,31 +603,34 @@ const AppStorage = {
     },
 
     async checkSavedFolder() {
-        if (!this.isOfflineMode() && this.getYaToken()) {
-            await this.syncAllFromYandex(false);
+        if ('showDirectoryPicker' in window) {
+            const saved = await this.loadHandleFromDB();
+            if (saved) {
+                const perm = await saved.queryPermission({ mode: 'readwrite' });
+                if (perm === 'granted') {
+                    this.dirHandle = saved;
+                    await this.loadFromFolder();
+                }
+            }
+        }
+
+        if (!this.isOfflineMode() && this.getGhToken()) {
+            await this.syncAllFromCloud(false);
             return;
         }
+
         this.updateCloudUI(false);
 
-        if (!('showDirectoryPicker' in window)) return;
-        const saved = await this.loadHandleFromDB();
-        if (!saved) return;
-
-        const box = document.getElementById('folder-status-box');
-        if (!box) return;
-
-        const perm = await saved.queryPermission({ mode: 'readwrite' });
-        if (perm === 'granted') {
-            this.dirHandle = saved;
-            await this.loadFromFolder();
-            this.updateFolderUI(true);
-        } else {
-            box.innerHTML = `
-                <div style="margin-bottom:8px;">Найдена локальная папка: <b>${saved.name}</b></div>
-                <div style="display:flex; gap:8px; justify-content:center; flex-wrap:wrap;">
-                    ${!this.isOfflineMode() ? `<button class="btn btn-primary" onclick="AppStorage.connectYandexDisk()">☁️ Подключить Яндекс.Диск</button>` : ''}
-                    <button class="btn btn-success" onclick="AppStorage.reconnectSavedFolder()">🔄 Открыть папку «${saved.name}»</button>
-                </div>`;
+        if ('showDirectoryPicker' in window) {
+            const saved = await this.loadHandleFromDB();
+            const box = document.getElementById('folder-status-box');
+            if (saved && !this.dirHandle && box) {
+                box.innerHTML += `
+                    <div style="margin-top:8px; font-size:12.5px;">
+                        Найдена локальная папка ПК: <b>${saved.name}</b> &nbsp;
+                        <button class="btn btn-success" style="padding:3px 8px; font-size:12px;" onclick="AppStorage.reconnectSavedFolder()">🔄 Подключить папку</button>
+                    </div>`;
+            }
         }
     },
 
@@ -553,7 +642,7 @@ const AppStorage = {
             if (perm === 'granted') {
                 this.dirHandle = saved;
                 await this.loadFromFolder();
-                this.updateFolderUI(true);
+                this.updateCloudUI(Boolean(this.getGhToken() && !this.isOfflineMode()));
             }
         } catch (err) {
             alert("Не удалось восстановить доступ к папке.");
@@ -569,23 +658,8 @@ const AppStorage = {
             this.dirHandle = await window.showDirectoryPicker({ mode: 'readwrite' });
             await this.saveHandleToDB(this.dirHandle);
             await this.loadFromFolder();
-            this.updateFolderUI(true);
+            this.updateCloudUI(Boolean(this.getGhToken() && !this.isOfflineMode()));
         } catch (err) {}
-    },
-
-    updateFolderUI(connected) {
-        const box = document.getElementById('folder-status-box');
-        if (!box) return;
-        if (connected && this.dirHandle) {
-            box.style.borderColor = 'var(--success)';
-            box.innerHTML = `
-                <div style="color:var(--success); font-weight:600; margin-bottom:8px;">✅ Подключена папка ПК: ${this.dirHandle.name}</div>
-                <div style="display:flex; gap:8px; justify-content:center; flex-wrap:wrap;">
-                    ${!this.isOfflineMode() ? `<button class="btn btn-primary" style="font-size:12px; padding:5px 10px;" onclick="AppStorage.connectYandexDisk()">☁️ Подключить Яндекс.Диск</button>` : ''}
-                    <button class="btn btn-outline" style="font-size:12px; padding:5px 10px;" onclick="AppStorage.selectWorkFolder()">📁 Сменить папку</button>
-                    <button class="btn btn-outline" style="font-size:12px; padding:5px 10px;" onclick="AppStorage.importJsonFile()">📥 Импорт (.json)</button>
-                </div>`;
-        }
     },
     async loadFromFolder() {
         if (!this.dirHandle) return;
@@ -627,11 +701,13 @@ const AppStorage = {
         AppCore.saveLocal();
         const now = new Date().toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
         const prof = AppCore.getCurrentProfile();
-        if (!this.isOfflineMode() && this.getYaToken()) {
-            await this.syncSmartToYandex(prof);
-        } else if (this.dirHandle) {
+
+        if (this.dirHandle) {
             await this.saveToFolder();
-        } else {
+        }
+        if (!this.isOfflineMode() && (this.getGhToken() || this.getYaToken())) {
+            await this.syncSmartToCloud(prof);
+        } else if (!this.dirHandle) {
             this.updateSaveBadge(`💻 В память браузера (${now})`, 'var(--muted)');
         }
     },
@@ -664,9 +740,10 @@ const AppStorage = {
                         AppCore.applySettings();
                         AppCore.saveLocal();
                         AppCore.renderProfiles();
-                        if (!this.isOfflineMode() && this.getYaToken()) {
+                        if (this.dirHandle) await this.saveToFolder();
+                        if (!this.isOfflineMode() && (this.getGhToken() || this.getYaToken())) {
                             for (const p of parsed.profiles) {
-                                await this.syncSmartToYandex(p);
+                                await this.syncSmartToCloud(p);
                             }
                         }
                         alert("База восстановлена! Профилей: " + parsed.profiles.length);
