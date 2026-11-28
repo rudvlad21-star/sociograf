@@ -134,7 +134,7 @@ const AppCabinet = {
     createNewEvent(kind) {
         const events = this.ensureData();
         const prof = AppCore.getCurrentProfile();
-        const firstClass = prof && prof.classes && prof.classes[0];
+        const firstClass = prof && AppCore.getSharedClasses() && AppCore.getSharedClasses()[0];
         const firstStudent = firstClass && firstClass.students && firstClass.students.find(s => s.status === 'active');
 
         const newEv = {
@@ -173,10 +173,10 @@ const AppCabinet = {
         }
 
         const prof = AppCore.getCurrentProfile();
-        const classes = (prof && prof.classes) || [];
+        const classes = (prof && AppCore.getSharedClasses()) || [];
         const selectedClass = classes.find(c => c.id === ev.classId) || classes;
         const students = selectedClass ? (selectedClass.students || []).filter(s => s.status === 'active') : [];
-        const guide = CONSULTATION_GUIDE_DB.find(g => g.id === ev.reasonId) || CONSULTATION_GUIDE_DB;
+        const guide = CONSULTATION_GUIDE_DB.find(g => g.id === ev.reasonId) || CONSULTATION_GUIDE_DB.at(0);
         const lib = AppMethods.getLibrary();
 
         const initiators = [
@@ -323,7 +323,7 @@ const AppCabinet = {
         if (!ev) return;
         ev.studentId = studentId;
         const prof = AppCore.getCurrentProfile();
-        const cls = prof && prof.classes && prof.classes.find(c => c.id === ev.classId);
+        const cls = prof && AppCore.getSharedClasses() && AppCore.getSharedClasses().find(c => c.id === ev.classId);
         const st = cls && cls.students && cls.students.find(s => s.id === studentId);
         if (st && ev.kind === 'individual') ev.title = st.fio;
         AppCore.triggerDataChange();
@@ -383,7 +383,7 @@ const AppCabinet = {
     jumpToInput(classId, studentId, methodId) {
         if (!classId) return alert("Сначала выберите класс в карточке консультации!");
         const prof = AppCore.getCurrentProfile();
-        const cls = prof && prof.classes && prof.classes.find(c => c.id === classId);
+        const cls = prof && AppCore.getSharedClasses() && AppCore.getSharedClasses().find(c => c.id === classId);
         if (!cls) return;
 
         if (!cls.assignedMethods) cls.assignedMethods = [];
@@ -404,7 +404,7 @@ const AppCabinet = {
     openJournalReport() {
         const events = this.ensureData().slice().sort((a, b) => a.date.localeCompare(b.date));
         const prof = AppCore.getCurrentProfile();
-        const classes = (prof && prof.classes) || [];
+        const classes = (prof && AppCore.getSharedClasses()) || [];
 
         const rows = events.map((ev, idx) => {
             const cls = classes.find(c => c.id === ev.classId);

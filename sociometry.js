@@ -1,454 +1,558 @@
 const AppSociometry = {
-    rulesPanelOpen: false,
-    summaryModalOpen: false,
     activeStudentId: null,
-    activeQuestionId: null,
-    classmateFilter: '',
-    keyListenerAttached: false,
+    viewMode: 'input', // 'input' | 'matrix' | 'settings'
+    reasonPresets: ['матерится', 'мешает на уроке/перемене', 'обзывается', 'толкает', 'дерётся', 'обижается'],
 
     getDefaultConfig() {
         return {
             questions: [
-                { id: 'q1', title: '1. Учёба (с кем сесть за парту)', type: 'positive', inSum: true },
-                { id: 'q2', title: '2. Досуг (кого пригласить на день рождения)', type: 'positive', inSum: true },
-                { id: 'q3', title: '3. Помощь (к кому обратиться в трудной ситуации)', type: 'positive', inSum: true },
-                { id: 'q4', title: '4. Команда (кого взять в свою команду)', type: 'positive', inSum: true },
-                { id: 'q5', title: '5. Отвержение (с кем бы не хотел общаться)', type: 'negative', inSum: false }
+                { id: 'q1', text: 'Кто добросовестнее всех относится к учёбе в твоём классе?', roleName: 'Учебный', type: 'pos' },
+                { id: 'q2', text: 'Кто может быть старостой в классе? (умеет организовать трудные дела)', roleName: 'Деловой', type: 'pos' },
+                { id: 'q3', text: 'Кто самый умелый в классе? (любит и умеет мастерить)', roleName: 'Мастеровой', type: 'pos' },
+                { id: 'q4', text: 'С кем тебе интереснее всего общаться в классе?', roleName: 'Общения', type: 'pos' },
+                { id: 'q5', text: 'С кем из класса тебе не хочется общаться?', roleName: 'Отвергаемый', type: 'neg' }
             ],
+            printLinesCount: 2,
             thresholds: {
-                explicitLeader: 5,
-                popular: 3,
-                accepted: 1,
-                rejected: 3
-            }
+                leaderMin: 5,
+                popularMin: 3,
+                acceptedMin: 1,
+                rejectedMin: 3
+            },
+            choices: {},
+            manualCounts: {}
         };
     },
 
-    ensureClassData(cls) {
-        if (!cls.sociometry) {
-            cls.sociometry = {
-                config: this.getDefaultConfig(),
-                choices: {}
-            };
+    ensureConfig(cls) {
+        if (!cls.sociometry || !Array.isArray(cls.sociometry.questions)) {
+            const oldChoices = cls.sociometry?.choices || {};
+            cls.sociometry = this.getDefaultConfig();
+            cls.sociometry.choices = oldChoices;
+        }
+        if (!cls.sociometry.thresholds) {
+            cls.sociometry.thresholds = this.getDefaultConfig().thresholds;
         }
         return cls.sociometry;
     },
 
-    // Подсчёт, на сколько критериев уже дан ответ у конкретного ученика
-    getStudentProgress(soc, studentId) {
-        const questions = soc.config.questions;
-        const stData = soc.choices[studentId] || {};
-        let answered = 0;
-        questions.forEach(q => {
-            if (Array.isArray(stData[q.id])) answered++;
-        });
-        return { answered, total: questions.length, isComplete: questions.length > 0 && answered === questions.length };
-    },
-
-    render() {
-        const cls = AppClasses.getCurrentClass();
-        if (!cls) return;
-        const soc = this.ensureClassData(cls);
+    calculateStats(cls) {
+        const cfg = this.ensureConfig(cls);
         const students = (cls.students || []).filter(s => s.status === 'active');
+        const stats = {};
 
-        if (students.length === 0) {
-            document.getElementById('tab-sociometry').innerHTML = 
-                '<p style="color:var(--muted); padding:20px;">Сначала добавьте учеников во вкладке «1. Список класса».</p>';
-            return;
-        }
-
-        if (!this.activeStudentId || !students.some(s => s.id === this.activeStudentId)) {
-            this.activeStudentId = students.at(0).id;
-        }
-        if (!this.activeQuestionId || !soc.config.questions.some(q => q.id === this.activeQuestionId)) {
-            this.activeQuestionId = soc.config.questions.at(0).id;
-        }
-
-        this.attachKeyboardNavigation();
-        this.renderUI(cls, soc, students);
-    },
-    renderUI(cls, soc, students) {
-        const container = document.getElementById('tab-sociometry');
-        const cfg = soc.config;
-        const activeStudent = students.find(s => s.id === this.activeStudentId);
-        const activeQuestion = cfg.questions.find(q => q.id === this.activeQuestionId);
-        
-        const stQData = soc.choices[activeStudent.id] ? soc.choices[activeStudent.id][activeQuestion.id] : undefined;
-        const isExplicitEmpty = Array.isArray(stQData) && stQData.length === 0;
-        const chosenIds = Array.isArray(stQData) ? stQData : [];
-        const completedCount = students.filter(s => this.getStudentProgress(soc, s.id).isComplete).length;
-
-        const classmates = students.filter(s => 
-            s.id !== activeStudent.id && 
-            s.fio.toLowerCase().includes(this.classmateFilter.toLowerCase())
-        );
-
-        container.innerHTML = `
-            <div class="toolbar-row" style="justify-content:space-between;">
-                <div style="display:flex; gap:15px; align-items:center; flex-wrap:wrap;">
-                    <span class="badge" style="background:var(--success);">Заполнено полностью: ${completedCount} из ${students.length}</span>
-                    <span style="font-size:13px; color:var(--muted);">⌨️ <b>↑ / ↓</b> — ученик, <b>← / →</b> — вопрос</span>
-                </div>
-                <div style="display:flex; gap:8px;">
-<button class="btn btn-success" onclick="AppSociogram.open()">🎯 Социограмма (Мишень / Граф)</button>
-                    <button class="btn btn-primary" onclick="AppSociometry.toggleSummaryModal(true)">📊 Итоги и статусы</button>
-                    <button class="btn btn-outline" onclick="AppSociometry.toggleRulesPanel()">
-                        ${this.rulesPanelOpen ? '▲ Скрыть настройки' : '⚙️ Вопросы и пороги'}
-                    </button>
-                </div>
-            </div>
-
-            <div id="soc-rules-panel" class="demo-box" style="display:${this.rulesPanelOpen ? 'block' : 'none'}; margin-top:0; margin-bottom:16px;">
-                <h4 style="margin-top:0;">Настройка критериев (вопросов) и порогов статусов</h4>
-                <div style="display:flex; flex-direction:column; gap:8px; margin-bottom:15px;">
-                    ${cfg.questions.map((q, idx) => `
-                        <div style="display:flex; gap:8px; align-items:center;">
-                            <input type="text" value="${q.title}" onchange="AppSociometry.updateQuestion(${idx}, 'title', this.value)" style="flex:1;">
-                            <select onchange="AppSociometry.updateQuestion(${idx}, 'type', this.value)">
-                                <option value="positive" ${q.type === 'positive' ? 'selected' : ''}>Положительный (+)</option>
-                                <option value="negative" ${q.type === 'negative' ? 'selected' : ''}>Отвержение (-)</option>
-                            </select>
-                            <label style="font-size:12px;"><input type="checkbox" ${q.inSum ? 'checked' : ''} onchange="AppSociometry.updateQuestion(${idx}, 'inSum', this.checked)"> В сумму лидера</label>
-                            <button class="delete-prof-btn" style="position:static;" onclick="AppSociometry.removeQuestion(${idx})">✖</button>
-                        </div>
-                    `).join('')}
-                </div>
-                <button class="btn btn-outline" onclick="AppSociometry.addQuestion()" style="margin-bottom:15px;">+ Добавить вопрос</button>
-
-                <div style="display:flex; gap:15px; flex-wrap:wrap; border-top:1px solid var(--border); padding-top:12px;">
-                    <label>Явный лидер (от): <input type="number" min="1" value="${cfg.thresholds.explicitLeader}" onchange="AppSociometry.updateThreshold('explicitLeader', this.value)" style="width:65px;"></label>
-                    <label>Популярный (от): <input type="number" min="1" value="${cfg.thresholds.popular}" onchange="AppSociometry.updateThreshold('popular', this.value)" style="width:65px;"></label>
-                    <label>Принимаемый (от): <input type="number" min="1" value="${cfg.thresholds.accepted}" onchange="AppSociometry.updateThreshold('accepted', this.value)" style="width:65px;"></label>
-                    <label>Отвергаемый (от -): <input type="number" min="1" value="${cfg.thresholds.rejected}" onchange="AppSociometry.updateThreshold('rejected', this.value)" style="width:65px;"></label>
-                </div>
-            </div>            
-<div class="demo-box" style="margin-top:0; margin-bottom:16px; padding:14px;">
-                <div style="font-weight:600; margin-bottom:10px; font-size:14px;">1. Выберите ученика (зелёным отмечены заполненные по всем ${cfg.questions.length} критериям):</div>
-                <div style="display:grid; grid-template-columns: repeat(auto-fill, minmax(185px, 1fr)); gap:6px;">
-                    ${students.map((st, i) => {
-                        const isSel = st.id === activeStudent.id;
-                        const prog = this.getStudentProgress(soc, st.id);
-                        let bg = 'var(--bg)', color = 'var(--text)', border = 'var(--border)';
-
-                        if (isSel) { bg = 'var(--primary)'; color = '#fff'; border = 'var(--primary)'; }
-                        else if (prog.isComplete) { bg = '#dcfce7'; color = '#166534'; border = '#86efac'; }
-
-                        return `
-                            <button onclick="AppSociometry.selectStudent('${st.id}')" data-full-fio="${st.fio}"
-                                    style="padding:7px 10px; border:2px solid ${border}; border-radius:6px; cursor:pointer; font-size:13px; text-align:left; display:flex; justify-content:space-between; align-items:center;
-                                    background:${bg}; color:${color}; font-weight:${isSel || prog.isComplete ? '600' : '400'};">
-                                <span>${i + 1}. ${AppCore.formatStudentName(st.fio)}</span>
-                                <span style="font-size:11px; opacity:0.85;">${prog.answered}/${prog.total}</span>
-                            </button>
-                        `;
-                    }).join('')}
-                </div>
-            </div>
-
-            <div class="demo-box" style="margin-top:0; padding:16px;">
-                <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:12px;">
-                    <div>
-                        <span style="color:var(--muted); font-size:13px;">Заполняем бланк:</span> 
-                        <b style="font-size:17px; color:var(--primary);">${activeStudent.fio}</b>
-                    </div>
-                    <div style="display:flex; gap:6px; flex-wrap:wrap;">
-                        ${cfg.questions.map((q, idx) => {
-                            const isQ = q.id === activeQuestion.id;
-                            const qArr = soc.choices[activeStudent.id] ? soc.choices[activeStudent.id][q.id] : undefined;
-                            const isAnswered = Array.isArray(qArr);
-                            const badgeText = isAnswered ? (qArr.length === 0 ? '' : `[${qArr.length}]`) : '';
-                            return `
-                                <button class="btn ${isQ ? 'btn-primary' : 'btn-outline'}" style="padding:6px 12px; font-size:13px; ${!isQ && isAnswered ? 'border-color:var(--success); color:var(--success);' : ''}"
-                                        onclick="AppSociometry.selectQuestion('${q.id}')">
-                                    В${idx + 1} (${q.type === 'positive' ? '+' : '-'}) ${badgeText}
-                                </button>
-                            `;
-                        }).join('')}
-                    </div>
-                </div>
-
-                <div style="background:var(--bg); padding:10px 14px; border-radius:6px; margin-bottom:12px; font-size:14px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
-                    <div><b>Критерий:</b> ${activeQuestion.title}</div>
-                    <button class="btn ${isExplicitEmpty ? 'btn-danger' : 'btn-outline'}" style="padding:5px 12px; font-size:13px; ${isExplicitEmpty ? 'background:var(--danger); color:#fff;' : ''}"
-                            onclick="AppSociometry.setNoOneSelected()">
-                        ${isExplicitEmpty ? '✔ Никого не выбрано' : '🚫 Никого не выбираю'}
-                    </button>
-                </div>
-
-                <input type="text" id="soc-search-input" placeholder="🔍 Быстрый фильтр одноклассников по первым буквам..." value="${this.classmateFilter}"
-                       oninput="AppSociometry.filterClassmates(this.value)" style="width:100%; max-width:380px; margin-bottom:12px;">
-
-                <div style="display:grid; grid-template-columns: repeat(auto-fill, minmax(175px, 1fr)); gap:8px;">
-                    ${classmates.map(cm => {
-                        const picked = chosenIds.includes(cm.id);
-                        const bg = picked ? (activeQuestion.type === 'positive' ? 'var(--success)' : 'var(--danger)') : 'var(--bg)';
-                        return `
-                            <div onclick="AppSociometry.toggleChoice('${cm.id}')" data-full-fio="${cm.fio}"
-                                 style="padding:8px 10px; border:1px solid var(--border); border-radius:6px; cursor:pointer; font-size:13px;
-                                 background:${bg}; color:${picked ? '#fff' : 'var(--text)'}; font-weight:${picked ? '600' : '400'};">
-                                ${picked ? '✔ ' : ''}${AppCore.formatStudentName(cm.fio)}
-                            </div>
-                        `;
-                    }).join('')}
-                </div>
-            </div>
-
-            <div id="modal-soc-summary" class="modal ${this.summaryModalOpen ? 'open' : ''}">
-                <div class="modal-content" style="width:820px; max-height:90vh; overflow-y:auto;">
-                    <div class="modal-header">
-                        <h3>Итоги социометрии и статусы класса</h3>
-                        <button class="close-btn" onclick="AppSociometry.toggleSummaryModal(false)">✖</button>
-                    </div>
-                    <div id="soc-summary-content"></div>
-                </div>
-            </div>
-        `;
-
-        if (this.summaryModalOpen) {
-            const stats = this.calculateStats(soc, students);
-            this.renderSummaryModalContent(stats, students, cfg);
-        }
-    },
-    attachKeyboardNavigation() {
-        if (this.keyListenerAttached) return;
-        this.keyListenerAttached = true;
-
-        document.addEventListener('keydown', (e) => {
-            const socTab = document.getElementById('tab-sociometry');
-            if (!socTab || !socTab.classList.contains('active')) return;
-            if (['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement.tagName)) return;
-
-            const cls = AppClasses.getCurrentClass();
-            if (!cls || !cls.sociometry) return;
-            const students = (cls.students || []).filter(s => s.status === 'active');
-            const questions = cls.sociometry.config.questions;
-
-            if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-                e.preventDefault();
-                const curIdx = students.findIndex(s => s.id === this.activeStudentId);
-                if (curIdx === -1) return;
-                const nextIdx = e.key === 'ArrowDown' 
-                    ? Math.min(students.length - 1, curIdx + 1) 
-                    : Math.max(0, curIdx - 1);
-                this.selectStudent(students[nextIdx].id);
-            } else if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
-                e.preventDefault();
-                const qIdx = questions.findIndex(q => q.id === this.activeQuestionId);
-                if (qIdx === -1) return;
-                const nextQ = e.key === 'ArrowRight'
-                    ? Math.min(questions.length - 1, qIdx + 1)
-                    : Math.max(0, qIdx - 1);
-                this.selectQuestion(questions[nextQ].id);
-            }
-        });
-    },
-
-    selectStudent(id) {
-        this.activeStudentId = id;
-        this.classmateFilter = '';
-        const cls = AppClasses.getCurrentClass();
-        if (cls && cls.sociometry && cls.sociometry.config.questions.length > 0) {
-            this.activeQuestionId = cls.sociometry.config.questions.at(0).id;
-        }
-        this.render();
-    },
-
-    selectQuestion(qId) {
-        this.activeQuestionId = qId;
-        this.render();
-    },
-
-    filterClassmates(val) {
-        this.classmateFilter = val;
-        this.render();
-        const inp = document.getElementById('soc-search-input');
-        if (inp) { inp.focus(); inp.setSelectionRange(val.length, val.length); }
-    },
-
-    setNoOneSelected() {
-        const cls = AppClasses.getCurrentClass();
-        const soc = this.ensureClassData(cls);
-        if (!soc.choices[this.activeStudentId]) soc.choices[this.activeStudentId] = {};
-        soc.choices[this.activeStudentId][this.activeQuestionId] = [];
-        AppCore.triggerDataChange();
-        this.render();
-    },
-
-    toggleChoice(targetId) {
-        const cls = AppClasses.getCurrentClass();
-        const soc = this.ensureClassData(cls);
-        if (!soc.choices[this.activeStudentId]) soc.choices[this.activeStudentId] = {};
-        if (!soc.choices[this.activeStudentId][this.activeQuestionId]) {
-            soc.choices[this.activeStudentId][this.activeQuestionId] = [];
-        }
-
-        const list = soc.choices[this.activeStudentId][this.activeQuestionId];
-        const idx = list.indexOf(targetId);
-        if (idx === -1) list.push(targetId);
-        else list.splice(idx, 1);
-
-        AppCore.triggerDataChange();
-        this.render();
-    },
-
-    toggleSummaryModal(show) {
-        this.summaryModalOpen = show;
-        this.render();
-    },
-
-    calculateStats(soc, students) {
-        const cfg = soc.config;
-        const t = cfg.thresholds;
-        const byStudent = {};
-        const byQuestion = {};
-
-        cfg.questions.forEach(q => byQuestion[q.id] = {});
         students.forEach(s => {
-            byStudent[s.id] = { posSum: 0, negSum: 0, statusLabel: '', badgeStyle: '' };
-            cfg.questions.forEach(q => byQuestion[q.id][s.id] = 0);
+            stats[s.id] = {
+                student: s,
+                byRole: {},
+                posTotal: 0,
+                negTotal: 0,
+                maxPosRole: { name: '—', count: 0 },
+                reasonsList: [],
+                statusTag: (cfg.choices[s.id]?.statusTag || cfg.manualCounts?.[s.id]?.note || ''),
+                statusLabel: 'Изолированный',
+                statusColor: '#64748b'
+            };
+            cfg.questions.forEach(q => { stats[s.id].byRole[q.id] = 0; });
         });
 
-        students.forEach(chooser => {
-            const cData = soc.choices[chooser.id] || {};
+        Object.entries(cfg.choices || {}).forEach(([fromId, data]) => {
+            if (!stats[fromId]) return;
             cfg.questions.forEach(q => {
-                const targets = cData[q.id] || [];
-                targets.forEach(targetId => {
-                    if (byStudent[targetId]) {
-                        byQuestion[q.id][targetId]++;
-                        if (q.type === 'positive') {
-                            if (q.inSum) byStudent[targetId].posSum++;
-                        } else {
-                            byStudent[targetId].negSum++;
+                const picked = Array.isArray(data[q.id]) ? data[q.id] : [];
+                picked.forEach(toId => {
+                    if (!stats[toId]) return;
+                    stats[toId].byRole[q.id] = (stats[toId].byRole[q.id] || 0) + 1;
+                    if (q.type === 'neg' && data.reasons && data.reasons[toId]) {
+                        const rText = data.reasons[toId].trim();
+                        if (rText && !stats[toId].reasonsList.includes(rText)) {
+                            stats[toId].reasonsList.push(rText);
                         }
                     }
                 });
             });
         });
 
-        students.forEach(s => {
-            const st = byStudent[s.id];
-            if (st.negSum >= t.rejected && st.posSum === 0) {
-                st.statusLabel = 'Отвергаемый';
-                st.badgeStyle = 'background:#fee2e2; color:#991b1b;';
-            } else if (st.negSum >= t.rejected) {
-                st.statusLabel = 'Противоречивый (-)';
-                st.badgeStyle = 'background:#ffedd5; color:#9a3412;';
-            } else if (st.posSum >= t.explicitLeader) {
-                st.statusLabel = 'Явный лидер';
-                st.badgeStyle = 'background:#dcfce7; color:#166534; font-weight:700;';
-            } else if (st.posSum >= t.popular) {
-                st.statusLabel = 'Популярный';
-                st.badgeStyle = 'background:#dbeafe; color:#1e40af;';
-            } else if (st.posSum >= t.accepted) {
-                st.statusLabel = 'Принимаемый';
-                st.badgeStyle = 'background:#f1f5f9; color:#334155;';
+        Object.entries(cfg.manualCounts || {}).forEach(([stId, row]) => {
+            if (!stats[stId]) return;
+            cfg.questions.forEach(q => {
+                if (typeof row[q.id] === 'number' && row[q.id] > 0) {
+                    stats[stId].byRole[q.id] = row[q.id];
+                }
+            });
+        });
+
+        const th = cfg.thresholds;
+        Object.values(stats).forEach(stObj => {
+            let maxPos = 0;
+            let maxRoleName = '—';
+            cfg.questions.forEach(q => {
+                const val = stObj.byRole[q.id] || 0;
+                if (q.type === 'neg') {
+                    stObj.negTotal += val;
+                } else {
+                    stObj.posTotal += val;
+                    if (val > maxPos) {
+                        maxPos = val;
+                        maxRoleName = q.roleName;
+                    }
+                }
+            });
+            stObj.maxPosRole = { name: maxRoleName, count: maxPos };
+
+            if (stObj.negTotal >= th.rejectedMin && maxPos < th.leaderMin) {
+                stObj.statusLabel = 'Отвергаемый';
+                stObj.statusColor = '#dc2626';
+            } else if (maxPos >= th.leaderMin) {
+                stObj.statusLabel = `Лидер (${maxRoleName})`;
+                stObj.statusColor = '#16a34a';
+            } else if (maxPos >= th.popularMin) {
+                stObj.statusLabel = 'Популярный';
+                stObj.statusColor = '#2563eb';
+            } else if (maxPos >= th.acceptedMin) {
+                stObj.statusLabel = 'Принимаемый';
+                stObj.statusColor = '#0d9488';
             } else {
-                st.statusLabel = 'Изолированный';
-                st.badgeStyle = 'background:#fef3c7; color:#92400e;';
+                stObj.statusLabel = 'Изолированный';
+                stObj.statusColor = '#d97706';
             }
         });
 
-        return { byStudent, byQuestion };
+        return stats;
     },
-    renderSummaryModalContent(stats, students, cfg) {
-        const box = document.getElementById('soc-summary-content');
-        let classLeaders = [...students].sort((a, b) => stats.byStudent[b.id].posSum - stats.byStudent[a.id].posSum);
-        const firstLeader = classLeaders.at(0);
-        const maxSum = firstLeader ? stats.byStudent[firstLeader.id].posSum : 0;
-        const topLeaders = maxSum > 0 ? classLeaders.filter(s => stats.byStudent[s.id].posSum === maxSum) : [];
-        const riskList = students.filter(s => ['Отвергаемый', 'Изолированный', 'Противоречивый (-)'].includes(stats.byStudent[s.id].statusLabel));
+    render() {
+        const cls = AppClasses.getCurrentClass();
+        const container = document.getElementById('tab-sociometry');
+        if (!cls || !container) return;
 
-        let html = `
-            <div style="display:grid; grid-template-columns: 1fr 1fr; gap:15px; margin-bottom:18px; background:var(--bg); padding:14px; border-radius:8px;">
-                <div>
-                    <b>🏆 Лидер класса (по сумме):</b><br>
-                    ${topLeaders.length > 0 ? topLeaders.map(s => `${AppCore.formatStudentName(s.fio)} (${maxSum})`).join(', ') : '<span style="color:var(--muted)">Нет данных</span>'}
-                    <div style="margin-top:10px;">
-                        <b>📌 Лидеры по областям:</b>
-                        <ul style="padding-left:18px; margin:5px 0; font-size:13px;">
-                            ${cfg.questions.filter(q => q.type === 'positive').map(q => {
-                                const qCounts = stats.byQuestion[q.id];
-                                const leaders = students.filter(s => qCounts[s.id] >= cfg.thresholds.explicitLeader);
-                                return `<li><b>${q.title.split('(').at(0).trim()}:</b> ${leaders.length > 0 ? leaders.map(s => `${AppCore.formatStudentName(s.fio)} (${qCounts[s.id]})`).join(', ') : '—'}</li>`;
-                            }).join('')}
-                        </ul>
-                    </div>
+        const cfg = this.ensureConfig(cls);
+        const students = (cls.students || []).filter(s => s.status === 'active');
+
+        if (students.length === 0) {
+            container.innerHTML = '<p style="color:var(--muted); padding:20px;">Сначала добавьте учеников во вкладке «1. Список класса».</p>';
+            return;
+        }
+        if (!this.activeStudentId || !students.some(s => s.id === this.activeStudentId)) {
+            this.activeStudentId = students.at(0).id;
+        }
+
+        const stats = this.calculateStats(cls);
+
+        container.innerHTML = `
+            <div class="toolbar-row" style="justify-content:space-between; margin-bottom:12px;">
+                <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                    <button class="btn ${this.viewMode === 'input' ? 'btn-primary' : 'btn-outline'}" onclick="AppSociometry.setMode('input')">✍️ Ввод анкет учеников</button>
+                    <button class="btn ${this.viewMode === 'matrix' ? 'btn-primary' : 'btn-outline'}" onclick="AppSociometry.setMode('matrix')">📊 Сводная таблица и лидеры</button>
+                    <button class="btn ${this.viewMode === 'settings' ? 'btn-primary' : 'btn-outline'}" onclick="AppSociometry.setMode('settings')">⚙️ Настройка вопросов и порогов</button>
                 </div>
-                <div>
-                    <b>⚠️ Требуют внимания (риск):</b><br>
-                    ${riskList.length > 0 ? riskList.map(s => `<div style="font-size:13px; margin-top:3px;">• ${AppCore.formatStudentName(s.fio)} — <i>${stats.byStudent[s.id].statusLabel}</i></div>`).join('') : '<span style="color:var(--muted)">Не выявлено</span>'}
+                <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                    <button class="btn btn-outline" onclick="AppSociometry.printBlankTwoPerPage()">🖨️ Бланк (2 на А4)</button>
+                    <button class="btn btn-outline" onclick="AppSociometry.importFromExcelFolder(false)">📂 Импорт Excel</button>
+                    <button class="btn btn-outline" onclick="AppSociometry.importFromExcelFolder(true)" title="Загрузить старые Excel-таблицы социометрий за прошлые учебные годы в архив детей">📚 Архив (прошлые годы)</button>
+                    <button class="btn btn-primary" onclick="if(typeof AppSociogram!=='undefined') AppSociogram.open()">🎯 Социограмма</button>
                 </div>
             </div>
 
-            <table class="data-table">
-                <thead>
-                    <tr>
-                        <th width="45">№</th>
-                        <th>Ученик</th>
-                        <th>Выборов (+)</th>
-                        <th>Отвержений (-)</th>
-                        <th>Итоговый статус</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    ${students.map((st, idx) => {
-                        const s = stats.byStudent[st.id];
-                        return `
-                            <tr>
-                                <td>${idx + 1}</td>
-                                <td>${st.fio}</td>
-                                <td><b>${s.posSum}</b></td>
-                                <td>${s.negSum > 0 ? `<span style="color:var(--danger); font-weight:600;">${s.negSum}</span>` : '0'}</td>
-                                <td><span class="note-tag" style="${s.badgeStyle}">${s.statusLabel}</span></td>
-                            </tr>
-                        `;
-                    }).join('')}
-                </tbody>
-            </table>
+            ${this.viewMode === 'input' ? this.renderInputMode(cls, cfg, students) : ''}
+            ${this.viewMode === 'matrix' ? this.renderMatrixMode(cls, cfg, students, stats) : ''}
+            ${this.viewMode === 'settings' ? this.renderSettingsMode(cls, cfg) : ''}
         `;
-        box.innerHTML = html;
     },
 
-    toggleRulesPanel() {
-        this.rulesPanelOpen = !this.rulesPanelOpen;
+    setMode(m) {
+        this.viewMode = m;
         this.render();
     },
 
-    updateQuestion(idx, field, val) {
+    renderInputMode(cls, cfg, students) {
+        const activeSt = students.find(s => s.id === this.activeStudentId) || students.at(0);
+        const stData = cfg.choices[activeSt.id] || { reasons: {}, none: {}, statusTag: '' };
+
+        return `
+            <div class="card" style="padding:12px; margin-bottom:12px; cursor:default;">
+                <div style="font-weight:600; margin-bottom:8px; font-size:13.5px;">Выберите ученика (зелёным отмечены заполненные анкеты):</div>
+                <div style="display:grid; grid-template-columns: repeat(auto-fill, minmax(185px, 1fr)); gap:6px;">
+                    ${students.map((s, idx) => {
+                        const d = cfg.choices[s.id];
+                        const isFilled = d && (cfg.questions.some(q => (d[q.id]?.length > 0) || d.none?.[q.id]) || d.statusTag === 'Н');
+                        const isSel = s.id === activeSt.id;
+                        let bg = 'var(--bg)', color = 'var(--text)', border = 'var(--border)';
+                        if (isSel) { bg = 'var(--primary)'; color = '#fff'; border = 'var(--primary)'; }
+                        else if (isFilled) { bg = '#dcfce7'; color = '#166534'; border = '#86efac'; }
+                        return `
+                            <button onclick="AppSociometry.selectStudent('${s.id}')"
+                                    style="padding:6px 10px; border:2px solid ${border}; border-radius:6px; cursor:pointer; font-size:13px; text-align:left; background:${bg}; color:${color}; font-weight:${isSel || isFilled ? '600' : '400'};">
+                                ${idx + 1}. ${AppCore.formatStudentName(s.fio)} ${d?.statusTag === 'Н' ? '(Н)' : ''}
+                            </button>`;
+                    }).join('')}
+                </div>
+            </div>
+            <div class="card" style="padding:14px; cursor:default;">
+                <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:12px; border-bottom:1px solid var(--border); padding-bottom:8px;">
+                    <div>
+                        <span style="color:var(--muted); font-size:13px;">Анкета ученика:</span>
+                        <b style="font-size:16px; color:var(--primary); margin-left:6px;">${activeSt.fio}</b>
+                    </div>
+                    <label style="font-size:13px;">Отметка:
+                        <select onchange="AppSociometry.setStudentTag('${activeSt.id}', this.value)" style="padding:4px 8px; font-size:13px;">
+                            <option value="" ${!stData.statusTag ? 'selected' : ''}>Был на опросе</option>
+                            <option value="Н" ${stData.statusTag === 'Н' ? 'selected' : ''}>Н — отсутствовал</option>
+                            <option value="+" ${stData.statusTag === '+' ? 'selected' : ''}>+ — положительная динамика</option>
+                        </select>
+                    </label>
+                </div>
+
+                ${cfg.questions.map((q, qIdx) => {
+                    const picked = Array.isArray(stData[q.id]) ? stData[q.id] : [];
+                    const isNone = Boolean(stData.none?.[q.id]);
+                    const isNeg = q.type === 'neg';
+
+                    return `
+                        <div style="margin-bottom:12px; padding:10px; border-radius:8px; background:var(--bg); border:1px solid ${isNeg ? 'rgba(220,38,38,0.35)' : 'var(--border)'};">
+                            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:8px;">
+                                <div>
+                                    <b>${qIdx + 1}. ${q.text}</b>
+                                    <span class="badge" style="margin-left:6px; ${isNeg ? 'background:#fee2e2; color:#991b1b;' : ''}">${q.roleName}</span>
+                                </div>
+                                <button class="btn ${isNone ? 'btn-primary' : 'btn-outline'}" style="padding:4px 10px; font-size:12px;"
+                                        onclick="AppSociometry.toggleNoneChoice('${activeSt.id}', '${q.id}')">
+                                    ${isNone ? '✔ Никого не выбрал' : 'Никого не выбрал'}
+                                </button>
+                            </div>
+
+                            ${!isNone ? `
+                                <div style="display:flex; flex-wrap:wrap; gap:5px; margin-bottom:${isNeg && picked.length > 0 ? '8px' : '0'};">
+                                    ${students.filter(s => s.id !== activeSt.id).map(target => {
+                                        const isChosen = picked.includes(target.id);
+                                        return `
+                                            <button onclick="AppSociometry.toggleChoice('${activeSt.id}', '${q.id}', '${target.id}')"
+                                                    style="padding:4px 9px; border-radius:5px; border:1px solid ${isChosen ? (isNeg ? '#dc2626' : 'var(--primary)') : 'var(--border)'}; cursor:pointer; font-size:12.5px; background:${isChosen ? (isNeg ? '#dc2626' : 'var(--primary)') : 'var(--card)'}; color:${isChosen ? '#fff' : 'var(--text)'}; font-weight:${isChosen ? '600' : '400'};">
+                                                ${isChosen ? '✔ ' : ''}${AppCore.formatStudentName(target.fio)}
+                                            </button>`;
+                                    }).join('')}
+                                </div>
+                            ` : ''}
+
+                            ${isNeg && picked.length > 0 ? `
+                                <div style="border-top:1px dashed var(--border); padding-top:8px; display:flex; flex-direction:column; gap:6px;">
+                                    ${picked.map(tId => {
+                                        const tSt = students.find(x => x.id === tId);
+                                        const curReason = (stData.reasons && stData.reasons[tId]) || '';
+                                        return `
+                                            <div style="display:flex; flex-direction:column; gap:4px; background:var(--card); padding:6px 8px; border-radius:6px; border:1px solid var(--border);">
+                                                <div style="font-size:12.5px;">Причина отвержения для <b>${tSt ? AppCore.formatStudentName(tSt.fio) : ''}</b>:</div>
+                                                <div style="display:flex; gap:4px; flex-wrap:wrap;">
+                                                    ${this.reasonPresets.map(tag => `
+                                                        <button type="button" onclick="AppSociometry.appendReasonTag('${activeSt.id}', '${tId}', '${tag}')"
+                                                                style="padding:2px 7px; font-size:11.5px; border-radius:4px; border:1px solid var(--border); background:var(--bg); color:var(--text); cursor:pointer;">
+                                                            + ${tag}
+                                                        </button>`).join('')}
+                                                </div>
+                                                <input type="text" value="${curReason.replace(/"/g, '&quot;')}" placeholder="Или впишите свою причину из скобок..."
+                                                       onchange="AppSociometry.setReasonText('${activeSt.id}', '${tId}', this.value)"
+                                                       style="font-size:12.5px; padding:4px 8px; width:100%;">
+                                            </div>`;
+                                    }).join('')}
+                                </div>
+                            ` : ''}
+                        </div>`;
+                }).join('')}
+            </div>`;
+    },
+    renderMatrixMode(cls, cfg, students, stats) {
+        const list = students.map(s => stats[s.id]);
+        const roleLeaders = cfg.questions.filter(q => q.type !== 'neg').map(q => {
+            let maxVal = 0;
+            list.forEach(item => { if ((item.byRole[q.id] || 0) > maxVal) maxVal = item.byRole[q.id]; });
+            const names = maxVal >= cfg.thresholds.leaderMin
+                ? list.filter(item => (item.byRole[q.id] || 0) === maxVal).map(item => `${AppCore.formatStudentName(item.student.fio)} (${maxVal})`)
+                : [];
+            return { role: q.roleName, names };
+        });
+
+        let overallMax = 0;
+        list.forEach(item => { if (item.posTotal > overallMax) overallMax = item.posTotal; });
+        const classLeaders = overallMax >= cfg.thresholds.leaderMin
+            ? list.filter(item => item.posTotal === overallMax).map(item => `${AppCore.formatStudentName(item.student.fio)} (${overallMax} б. суммарно, макс: ${item.maxPosRole.name})`)
+            : [];
+
+        return `
+            <div class="card" style="padding:12px; margin-bottom:12px; cursor:default;">
+                <div style="margin-bottom:8px; padding:8px; border-radius:6px; background:rgba(22,163,74,0.1); border:1px solid rgba(22,163,74,0.3); font-size:13.5px;">
+                    👑 <b>Общий лидер класса:</b> ${classLeaders.length > 0 ? classLeaders.join(', ') : 'Не выявлен'}
+                </div>
+                <h4 style="margin:0 0 8px 0;">🏆 Лидеры по каждому критерию (от ${cfg.thresholds.leaderMin} выборов):</h4>
+                <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap:8px; font-size:13px;">
+                    ${roleLeaders.map(rl => `
+                        <div style="background:var(--bg); padding:8px; border-radius:6px; border:1px solid var(--border);">
+                            <div style="color:var(--muted); font-size:12px;">${rl.role} лидер:</div>
+                            <b>${rl.names.length > 0 ? rl.names.join(', ') : 'Не выявлен'}</b>
+                        </div>`).join('')}
+                </div>
+            </div>
+
+            <div class="card" style="padding:12px; overflow-x:auto; cursor:default;">
+                <table class="data-table" style="font-size:13px;">
+                    <thead>
+                        <tr>
+                            <th style="width:36px;">№</th>
+                            <th>Ф.И. ученика</th>
+                            ${cfg.questions.map(q => `<th style="text-align:center;">${q.roleName}</th>`).join('')}
+                            <th>Статус</th>
+                            <th>Примечание / Причины</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        ${list.map((item, idx) => {
+                            const noteParts = [];
+                            if (item.statusTag) noteParts.push(item.statusTag);
+                            if (item.reasonsList.length > 0) noteParts.push(item.reasonsList.join('; '));
+                            return `
+                                <tr>
+                                    <td>${idx + 1}</td>
+                                    <td><b>${item.student.fio}</b></td>
+                                    ${cfg.questions.map(q => {
+                                        const val = item.byRole[q.id] || 0;
+                                        return `<td style="text-align:center; font-weight:${val > 0 ? '700' : '400'}; color:${q.type === 'neg' && val > 0 ? '#dc2626' : 'inherit'};">${val || ''}</td>`;
+                                    }).join('')}
+                                    <td><span class="badge" style="background:${item.statusColor}; color:#fff;">${item.statusLabel}</span></td>
+                                    <td style="font-size:12px; color:var(--muted);">${noteParts.join(' | ') || '—'}</td>
+                                </tr>`;
+                        }).join('')}
+                    </tbody>
+                </table>
+            </div>`;
+    },
+
+    renderSettingsMode(cls, cfg) {
+        const th = cfg.thresholds;
+        return `
+            <div class="card" style="padding:14px; cursor:default; display:flex; flex-direction:column; gap:12px; font-size:13.5px;">
+                <h4 style="margin:0;">⚙️ Настройка вопросов, ролей и порогов статусов</h4>
+                <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap:8px; background:var(--bg); padding:10px; border-radius:8px; border:1px solid var(--border);">
+                    <label>Лидер (от выборов):<input type="number" min="1" value="${th.leaderMin}" style="width:100%; margin-top:3px;" onchange="AppSociometry.updateThreshold('leaderMin', Number(this.value))"></label>
+                    <label>Популярный (от):<input type="number" min="1" value="${th.popularMin}" style="width:100%; margin-top:3px;" onchange="AppSociometry.updateThreshold('popularMin', Number(this.value))"></label>
+                    <label>Принимаемый (от):<input type="number" min="1" value="${th.acceptedMin}" style="width:100%; margin-top:3px;" onchange="AppSociometry.updateThreshold('acceptedMin', Number(this.value))"></label>
+                    <label>Отвергаемый (от −):<input type="number" min="1" value="${th.rejectedMin}" style="width:100%; margin-top:3px;" onchange="AppSociometry.updateThreshold('rejectedMin', Number(this.value))"></label>
+                    <label>Строк на бланке:<input type="number" min="1" max="6" value="${cfg.printLinesCount || 2}" style="width:100%; margin-top:3px;" onchange="AppSociometry.updatePrintLines(Number(this.value))"></label>
+                </div>
+
+                <div style="display:flex; flex-direction:column; gap:8px;">
+                    ${cfg.questions.map((q, idx) => `
+                        <div style="display:grid; grid-template-columns: 1fr 140px 130px 36px; gap:6px; align-items:center; background:var(--bg); padding:8px; border-radius:6px; border:1px solid var(--border);">
+                            <input type="text" value="${q.text.replace(/"/g, '&quot;')}" onchange="AppSociometry.updateQuestion(${idx}, 'text', this.value)" placeholder="Текст вопроса...">
+                            <input type="text" value="${q.roleName.replace(/"/g, '&quot;')}" onchange="AppSociometry.updateQuestion(${idx}, 'roleName', this.value)" placeholder="Критерий">
+                            <select onchange="AppSociometry.updateQuestion(${idx}, 'type', this.value)">
+                                <option value="pos" ${q.type === 'pos' ? 'selected' : ''}>Положительный (+)</option>
+                                <option value="neg" ${q.type === 'neg' ? 'selected' : ''}>Отвержение (−)</option>
+                            </select>
+                            <button class="close-btn" onclick="AppSociometry.removeQuestion(${idx})" title="Удалить вопрос">✖</button>
+                        </div>`).join('')}
+                    <button class="btn btn-outline" style="align-self:flex-start;" onclick="AppSociometry.addQuestion()">+ Добавить вопрос</button>
+                </div>
+            </div>`;
+    },
+    selectStudent(stId) { this.activeStudentId = stId; this.render(); },
+
+    setStudentTag(stId, tag) {
         const cls = AppClasses.getCurrentClass();
-        cls.sociometry.config.questions[idx][field] = val;
+        const cfg = this.ensureConfig(cls);
+        if (!cfg.choices[stId]) cfg.choices[stId] = { reasons: {}, none: {}, statusTag: '' };
+        cfg.choices[stId].statusTag = tag;
         AppCore.triggerDataChange();
         this.render();
     },
 
+    toggleChoice(fromId, qId, toId) {
+        const cls = AppClasses.getCurrentClass();
+        const cfg = this.ensureConfig(cls);
+        if (!cfg.choices[fromId]) cfg.choices[fromId] = { reasons: {}, none: {}, statusTag: '' };
+        const stData = cfg.choices[fromId];
+        if (!stData.none) stData.none = {};
+        stData.none[qId] = false;
+        if (!Array.isArray(stData[qId])) stData[qId] = [];
+        const idx = stData[qId].indexOf(toId);
+        if (idx === -1) stData[qId].push(toId);
+        else stData[qId].splice(idx, 1);
+        AppCore.triggerDataChange();
+        this.render();
+    },
+
+    toggleNoneChoice(fromId, qId) {
+        const cls = AppClasses.getCurrentClass();
+        const cfg = this.ensureConfig(cls);
+        if (!cfg.choices[fromId]) cfg.choices[fromId] = { reasons: {}, none: {}, statusTag: '' };
+        const stData = cfg.choices[fromId];
+        if (!stData.none) stData.none = {};
+        stData.none[qId] = !stData.none[qId];
+        if (stData.none[qId]) stData[qId] = [];
+        AppCore.triggerDataChange();
+        this.render();
+    },
+
+    appendReasonTag(fromId, targetId, tag) {
+        const cls = AppClasses.getCurrentClass();
+        const cfg = this.ensureConfig(cls);
+        if (!cfg.choices[fromId].reasons) cfg.choices[fromId].reasons = {};
+        const cur = cfg.choices[fromId].reasons[targetId] || '';
+        cfg.choices[fromId].reasons[targetId] = cur ? `${cur}, ${tag}` : tag;
+        AppCore.triggerDataChange();
+        this.render();
+    },
+
+    setReasonText(fromId, targetId, val) {
+        const cls = AppClasses.getCurrentClass();
+        const cfg = this.ensureConfig(cls);
+        if (!cfg.choices[fromId].reasons) cfg.choices[fromId].reasons = {};
+        cfg.choices[fromId].reasons[targetId] = val.trim();
+        AppCore.triggerDataChange();
+    },
+
+    updateThreshold(key, val) {
+        const cls = AppClasses.getCurrentClass();
+        const cfg = this.ensureConfig(cls);
+        cfg.thresholds[key] = val;
+        AppCore.triggerDataChange();
+    },
+
+    updatePrintLines(val) {
+        const cls = AppClasses.getCurrentClass();
+        const cfg = this.ensureConfig(cls);
+        cfg.printLinesCount = val;
+        AppCore.triggerDataChange();
+    },
+
+    updateQuestion(idx, field, val) {
+        const cls = AppClasses.getCurrentClass();
+        const cfg = this.ensureConfig(cls);
+        cfg.questions[idx][field] = val;
+        AppCore.triggerDataChange();
+    },
+
     addQuestion() {
         const cls = AppClasses.getCurrentClass();
-        const nextNum = cls.sociometry.config.questions.length + 1;
-        cls.sociometry.config.questions.push({
-            id: 'q_' + Date.now(),
-            title: `${nextNum}. Новый критерий`,
-            type: 'positive',
-            inSum: true
-        });
+        const cfg = this.ensureConfig(cls);
+        cfg.questions.push({ id: 'q_' + Date.now(), text: 'Новый вопрос социометрии?', roleName: 'Роль', type: 'pos' });
         AppCore.triggerDataChange();
         this.render();
     },
 
     removeQuestion(idx) {
         const cls = AppClasses.getCurrentClass();
-        if (cls.sociometry.config.questions.length <= 1) return alert("Должен остаться хотя бы 1 вопрос.");
-        cls.sociometry.config.questions.splice(idx, 1);
+        const cfg = this.ensureConfig(cls);
+        if (cfg.questions.length <= 1) return;
+        cfg.questions.splice(idx, 1);
         AppCore.triggerDataChange();
         this.render();
     },
 
-    updateThreshold(key, val) {
+    printBlankTwoPerPage() {
         const cls = AppClasses.getCurrentClass();
-        cls.sociometry.config.thresholds[key] = Math.max(1, Number(val));
-        AppCore.triggerDataChange();
-        this.render();
+        const cfg = this.ensureConfig(cls);
+        const linesCount = cfg.printLinesCount || 2;
+        const cardHtml = `
+            <div style="padding:4px 0;">
+                <div style="display:flex; justify-content:space-between; border-bottom:1px solid #000; padding-bottom:3px; margin-bottom:6px; font-size:12px;">
+                    <span>Фамилия, имя ___________________________</span>
+                    <span>Класс <b>${cls.name}</b></span>
+                    <span>Дата ____________ 202__ г.</span>
+                </div>
+                ${cfg.questions.map((q, idx) => `
+                    <div style="margin-bottom:5px; font-size:12.5px;">
+                        <div><b>${idx + 1}. ${q.text}</b> ${q.type === 'neg' ? '<span style="font-size:11px;">(в скобках укажи причину)</span>' : ''}</div>
+                        ${Array.from({ length: linesCount }, (_, li) => `<div style="margin-top:3px;">${li + 1}. _________________________________________________________________</div>`).join('')}
+                    </div>`).join('')}
+            </div>`;
+
+        const win = window.open('', '_blank');
+        win.document.write(`
+            <!DOCTYPE html><html lang="ru"><head><meta charset="UTF-8"><title>Бланк социометрии ${cls.name}</title>
+            <style>@page { size: A4 portrait; margin: 10mm; } body { font-family: 'Times New Roman', serif; margin: 0; }</style></head>
+            <body>${cardHtml}<div style="border-bottom:1.5px dashed #444; text-align:center; font-size:10px; margin:8px 0;">✂ линия разреза</div>${cardHtml}</body></html>`);
+        win.document.close();
+        setTimeout(() => { win.focus(); win.print(); }, 300);
+    },
+
+    async importFromExcelFolder(forceArchive = false) {
+        const prof = AppCore.getCurrentProfile();
+        if (!prof || !('showDirectoryPicker' in window)) return alert("Выберите папку с Excel-таблицами социометрий (поддерживается в Chrome/Edge).");
+        try {
+            const dirHandle = await window.showDirectoryPicker({ mode: 'read' });
+            let importedFiles = 0;
+
+            for await (const entry of dirHandle.values()) {
+                if (entry.kind !== 'file' || !/\.(xlsx|xls|csv)$/i.test(entry.name)) continue;
+                const file = await entry.getFile();
+                const buf = await file.arrayBuffer();
+                if (typeof XLSX === 'undefined') continue;
+                const wb = XLSX.read(buf, { type: 'array' });
+                const firstSheet = wb.Sheets[wb.SheetNames.at(0)];
+                const rows = XLSX.utils.sheet_to_json(firstSheet, { header: 1 });
+                if (!rows || rows.length === 0) continue;
+
+                const row0 = rows.at(0) || [];
+                const headerStr = row0.filter(Boolean).join(' ') || entry.name;
+                const clsMatch = headerStr.match(/(\d{1,2})\s*[«"']?\s*([А-ЯЁA-Z])\s*[»"']?/i);
+                const clsName = clsMatch ? `${clsMatch.at(1)}${clsMatch.at(2)}`.toUpperCase() : entry.name.replace(/\.(xlsx|xls|csv)$/i, '').trim();
+                const dateMatch = headerStr.match(/(\d{2})\.(\d{2})\.(\d{4})/);
+                let schoolYear = '2026/2027';
+                if (dateMatch) {
+                    const m = parseInt(dateMatch.at(2), 10);
+                    const y = parseInt(dateMatch.at(3), 10);
+                    schoolYear = m >= 9 ? `${y}/${y + 1}` : `${y - 1}/${y}`;
+                } else if (forceArchive) {
+                    schoolYear = '2024/2025';
+                }
+
+                let cls = (prof.classes || []).find(c => c.name.replace(/\s+/g, '').toUpperCase() === clsName);
+                if (!cls) {
+                    cls = { id: 'cls_' + Date.now() + '_' + Math.random().toString(36).slice(2, 5), name: clsName, students: [], selectedMethods: [], assignedMethods: [], methodResults: {} };
+                    prof.classes.push(cls);
+                }
+                const cfg = this.ensureConfig(cls);
+                if (!cfg.manualCounts) cfg.manualCounts = {};
+
+                rows.forEach(r => {
+                    if (!Array.isArray(r) || r.length < 3) return;
+                    const num = String(r.at(0) ?? '').trim();
+                    const fio = String(r.at(1) ?? '').trim();
+                    if (!/^\d{1,2}$/.test(num) || fio.length < 4) return;
+
+                    let st = cls.students.find(s => s.fio.toLowerCase().startsWith(fio.toLowerCase().split(' ').at(0)));
+                    if (!st) {
+                        st = { id: 'st_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6), fio, gender: AppClasses.guessGender(fio), note: '', status: 'active', history: '', archiveResults: [] };
+                        cls.students.push(st);
+                    }
+                    const q1 = Number(r.at(2)) || 0;
+                    const q2 = Number(r.at(3)) || 0;
+                    const q3 = Number(r.at(4)) || 0;
+                    const q4 = Number(r.at(5)) || 0;
+                    const q5 = Number(r.at(6)) || 0;
+                    const note = String(r.at(7) || '').trim();
+
+                    if (!forceArchive) {
+                        cfg.manualCounts[st.id] = { q1, q2, q3, q4, q5, note };
+                    }
+
+                    if (forceArchive || schoolYear !== '2026/2027') {
+                        if (!Array.isArray(st.archiveResults)) st.archiveResults = [];
+                        st.archiveResults.push({
+                            id: 'arch_soc_' + Date.now() + Math.random(),
+                            year: schoolYear,
+                            methodTitle: 'Социометрия',
+                            resultText: `Уч:${q1}, Дел:${q2}, Маст:${q3}, Общ:${q4}, Отв:${q5}`,
+                            isRisk: q5 >= cfg.thresholds.rejectedMin
+                        });
+                    }
+                });
+                importedFiles++;
+            }
+            AppCore.triggerDataChange();
+            AppCore.renderDashboard();
+            this.render();
+            alert(`${forceArchive ? 'В архив прошлых лет' : 'В текущую базу'} импортировано файлов социометрии: ${importedFiles}`);
+        } catch (e) {
+            if (e.name !== 'AbortError') alert("Ошибка импорта социометрии: " + e.message);
+        }
     }
 };
-
-
-

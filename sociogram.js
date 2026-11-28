@@ -30,23 +30,24 @@ const AppSociogram = {
     },
 
     computePositions(cls, students, stats, forceReset = false) {
-        if (!cls.sociometry.positions) cls.sociometry.positions = {};
-        const pos = cls.sociometry.positions;
+        const cfg = AppSociometry.ensureConfig(cls);
+        if (!cfg.positions) cfg.positions = {};
+        const pos = cfg.positions;
         const cx = 420, cy = 310;
 
         const zones = {
-            'Явный лидер': { r: 65, list: [] },
-            'Популярный': { r: 135, list: [] },
-            'Принимаемый': { r: 205, list: [] },
-            'Изолированный': { r: 270, list: [] },
-            'Отвергаемый': { r: 270, list: [] },
-            'Противоречивый (-)': { r: 205, list: [] }
+            leader: { r: 65, list: [] },
+            popular: { r: 135, list: [] },
+            accepted: { r: 205, list: [] },
+            out: { r: 270, list: [] }
         };
 
         students.forEach(st => {
-            const label = stats.byStudent[st.id].statusLabel;
-            if (zones[label]) zones[label].list.push(st);
-            else zones['Принимаемый'].list.push(st);
+            const label = stats[st.id]?.statusLabel || '';
+            if (label.startsWith('Лидер')) zones.leader.list.push(st);
+            else if (label === 'Популярный') zones.popular.list.push(st);
+            else if (label === 'Принимаемый') zones.accepted.list.push(st);
+            else zones.out.list.push(st);
         });
 
         Object.values(zones).forEach(z => {
@@ -63,12 +64,13 @@ const AppSociogram = {
 
         return pos;
     },
+
     renderModal() {
         const cls = AppClasses.getCurrentClass();
         if (!cls) return;
-        const soc = AppSociometry.ensureClassData(cls);
+        const soc = AppSociometry.ensureConfig(cls);
         const students = (cls.students || []).filter(s => s.status === 'active');
-        const stats = AppSociometry.calculateStats(soc, students);
+        const stats = AppSociometry.calculateStats(cls);
         const pos = this.computePositions(cls, students, stats, false);
         const cfg = this.styleConfig;
 
@@ -84,7 +86,7 @@ const AppSociogram = {
             <div class="modal-content" style="width:1180px; max-width:98vw; height:92vh; display:flex; flex-direction:column; padding:16px;">
                 <div class="modal-header" style="margin-bottom:10px;">
                     <h3>Ч/Б Социограмма: ${cls.name}</h3>
-                    <div style="display:flex; gap:8px;">
+                    <div style="display:flex; gap:8px; flex-wrap:wrap;">
                         <button class="btn btn-outline" onclick="AppSociogram.setMode('target')" style="${this.mode === 'target' ? 'border-color:var(--primary); font-weight:700;' : ''}">🎯 Мишень</button>
                         <button class="btn btn-outline" onclick="AppSociogram.setMode('graph')" style="${this.mode === 'graph' ? 'border-color:var(--primary); font-weight:700;' : ''}">🕸️ Граф связей</button>
                         <button class="btn btn-outline" onclick="AppSociogram.autoSpread()">✨ Авто-разведение</button>
@@ -98,14 +100,14 @@ const AppSociogram = {
                         <label>Критерий на схеме:
                             <select onchange="AppSociogram.questionFilter = this.value; AppSociogram.updateCfg('questionFilter', this.value);">
                                 <option value="all_pos" ${this.questionFilter === 'all_pos' ? 'selected' : ''}>Все положительные (+)</option>
-                                ${soc.config.questions.map(q => `<option value="${q.id}" ${this.questionFilter === q.id ? 'selected' : ''}>${q.title}</option>`).join('')}
+                                ${soc.questions.map(q => `<option value="${q.id}" ${this.questionFilter === q.id ? 'selected' : ''}>${q.roleName}</option>`).join('')}
                             </select>
                         </label>
 
                         <label>Подпись в фигуре:
                             <select onchange="AppSociogram.updateCfg('labelType', this.value)">
                                 <option value="number" ${cfg.labelType === 'number' ? 'selected' : ''}>Номер по списку (1, 2...)</option>
-                                <option value="name" ${cfg.labelType === 'name' ? 'selected' : ''}>Имя / Фамилия</option>
+                                <option value="name" ${cfg.labelType === 'name' ? 'selected' : ''}>Фамилия</option>
                             </select>
                         </label>
 
@@ -171,7 +173,7 @@ const AppSociogram = {
 
         if (this.mode === 'target') {
             const rings = [
-                { r: 95, label: 'Явные лидеры' },
+                { r: 95, label: 'Лидеры' },
                 { r: 165, label: 'Популярные' },
                 { r: 235, label: 'Принимаемые' },
                 { r: 295, label: 'Изолированные / Отвергаемые' }
@@ -183,8 +185,8 @@ const AppSociogram = {
         }
 
         const activeQs = this.questionFilter === 'all_pos'
-            ? soc.config.questions.filter(q => q.type === 'positive')
-            : soc.config.questions.filter(q => q.id === this.questionFilter);
+            ? soc.questions.filter(q => q.type === 'pos')
+            : soc.questions.filter(q => q.id === this.questionFilter);
 
         const edges = new Map();
         students.forEach(s1 => {
@@ -207,7 +209,7 @@ const AppSociogram = {
 
             const isMutual = edges.has(revKey) && edges.get(revKey) === type;
 
-            if (type === 'negative') {
+            if (type === 'neg') {
                 if (!cfg.showNegative) return;
                 svg += `<line x1="${p1.x}" y1="${p1.y}" x2="${p2.x}" y2="${p2.y}" stroke="#000000" stroke-width="${cfg.strokeWidth}" stroke-dasharray="5,5" marker-end="url(#arrow-one)"/>`;
             } else if (isMutual) {
@@ -227,7 +229,8 @@ const AppSociogram = {
             if (!p) return;
             const r = cfg.nodeRadius;
             const shape = st.gender === 'М' ? cfg.boyShape : cfg.girlShape;
-            const isLeader = stats.byStudent[st.id].statusLabel === 'Явный лидер';
+            const stStatus = stats[st.id]?.statusLabel || '';
+            const isLeader = stStatus.startsWith('Лидер');
             const label = cfg.labelType === 'number' ? (idx + 1) : AppCore.formatStudentName(st.fio).split(' ').at(0);
 
             svg += `<g class="soc-node" data-id="${st.id}" transform="translate(${p.x},${p.y})" style="cursor:grab;">`;
@@ -252,7 +255,7 @@ const AppSociogram = {
                 svg += `<text y="${r + cfg.fontSize + 2}" text-anchor="middle" font-size="${cfg.fontSize}" font-weight="bold" fill="#000000" font-family="sans-serif">${label}</text>`;
             }
 
-            svg += `<title>${idx + 1}. ${st.fio} (${stats.byStudent[st.id].statusLabel})</title></g>`;
+            svg += `<title>${idx + 1}. ${st.fio} (${stStatus})</title></g>`;
         });
 
         svg += `</svg>`;
@@ -262,10 +265,10 @@ const AppSociogram = {
         const wrap = document.getElementById('soc-canvas-wrap');
         if (!wrap) return this.renderModal();
         const cls = AppClasses.getCurrentClass();
-        const soc = AppSociometry.ensureClassData(cls);
+        const soc = AppSociometry.ensureConfig(cls);
         const students = (cls.students || []).filter(s => s.status === 'active');
-        const stats = AppSociometry.calculateStats(soc, students);
-        wrap.innerHTML = this.buildSVG(soc, students, stats, cls.sociometry.positions);
+        const stats = AppSociometry.calculateStats(cls);
+        wrap.innerHTML = this.buildSVG(soc, students, stats, soc.positions);
         this.bindDragEvents(cls);
     },
 
@@ -273,21 +276,23 @@ const AppSociogram = {
         this.mode = m;
         const cls = AppClasses.getCurrentClass();
         const students = (cls.students || []).filter(s => s.status === 'active');
-        const stats = AppSociometry.calculateStats(cls.sociometry, students);
+        const stats = AppSociometry.calculateStats(cls);
         if (m === 'target') this.computePositions(cls, students, stats, true);
         this.renderModal();
     },
 
     autoSpread() {
         const cls = AppClasses.getCurrentClass();
+        const soc = AppSociometry.ensureConfig(cls);
         const students = (cls.students || []).filter(s => s.status === 'active');
-        const pos = cls.sociometry.positions;
+        const pos = soc.positions;
         const w = 840, h = 620;
 
         for (let iter = 0; iter < 60; iter++) {
             for (let i = 0; i < students.length; i++) {
                 for (let j = i + 1; j < students.length; j++) {
                     const p1 = pos[students[i].id], p2 = pos[students[j].id];
+                    if (!p1 || !p2) continue;
                     let dx = p1.x - p2.x, dy = p1.y - p2.y;
                     let dist = Math.hypot(dx, dy) || 1;
                     if (dist < 75) {
@@ -314,6 +319,7 @@ const AppSociogram = {
     bindDragEvents(cls) {
         const svg = document.getElementById('sociogram-svg');
         if (!svg) return;
+        const soc = AppSociometry.ensureConfig(cls);
 
         svg.addEventListener('mousedown', (e) => {
             const node = e.target.closest('.soc-node');
@@ -322,7 +328,7 @@ const AppSociogram = {
             const pt = svg.createSVGPoint();
             pt.x = e.clientX; pt.y = e.clientY;
             const cursor = pt.matrixTransform(svg.getScreenCTM().inverse());
-            const p = cls.sociometry.positions[this.draggingId];
+            const p = soc.positions[this.draggingId];
             this.dragOffset = { x: cursor.x - p.x, y: cursor.y - p.y };
         });
 
@@ -333,7 +339,7 @@ const AppSociogram = {
             const pt = currentSvg.createSVGPoint();
             pt.x = e.clientX; pt.y = e.clientY;
             const cursor = pt.matrixTransform(currentSvg.getScreenCTM().inverse());
-            cls.sociometry.positions[this.draggingId] = {
+            soc.positions[this.draggingId] = {
                 x: Math.round(cursor.x - this.dragOffset.x),
                 y: Math.round(cursor.y - this.dragOffset.y)
             };

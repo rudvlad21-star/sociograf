@@ -1,0 +1,250 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Социограф — Рабочее место педагога-психолога</title>
+    <link rel="stylesheet" href="styles.css">
+    <script src="xlsx.full.min.js"></script>
+</head>
+<body>
+
+    <!-- ЭКРАН 1: ВЫБОР ПРОФИЛЯ ПСИХОЛОГА И ОБЛАКА -->
+    <div id="screen-profiles" class="screen active">
+        <div class="profile-container">
+            <h1>Социограф</h1>
+            <p class="subtitle">Рабочее место педагога-психолога: диагностика, социометрия, бланки А4 и отчётность</p>
+
+            <div id="folder-status-box" class="folder-box">
+                <button class="btn btn-primary" onclick="AppStorage.connectYandexDisk()">☁️ Подключить Яндекс.Диск (по токену)</button>
+                <button class="btn btn-outline" onclick="AppStorage.selectWorkFolder()">📁 Выбрать папку на ПК</button>
+                <button class="btn btn-outline" onclick="AppStorage.importJsonFile()">📥 Восстановить из (.json)</button>
+            </div>
+
+            <div id="profiles-list" class="profiles-grid"></div>
+
+            <div class="add-profile-box">
+                <h3>Добавить профиль специалиста</h3>
+                <div class="form-row">
+                    <input type="text" id="new-profile-name" placeholder="ФИО психолога (например: Рудаков Владислав Игоревич)">
+                    <input type="text" id="new-profile-role" placeholder="Должность / параллели (например: 1–4 классы)">
+                    <button class="btn btn-success" onclick="AppCore.createProfile()">+ Добавить профиль</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- ЭКРАН 2: РАБОЧИЙ СТОЛ (КЛАССЫ И МОЙ КАБИНЕТ) -->
+    <div id="screen-dashboard" class="screen">
+        <header class="topbar">
+            <div class="topbar-left">
+                <h2>Социограф</h2>
+                <span id="current-profile-badge" class="badge"></span>
+            </div>
+            <div class="topbar-right">
+                <div style="position:relative;">
+                    <input type="text" id="global-student-search" placeholder="🔍 Поиск ученика по ФИО..."
+                           oninput="AppCore.handleGlobalSearch(this.value)"
+                           style="width:210px; padding:6px 10px; border-radius:6px; border:1px solid var(--border); font-size:13px;">
+                    <div id="global-search-results" style="display:none; position:absolute; right:0; top:36px; width:380px; max-width:92vw; max-height:360px; overflow-y:auto; background:var(--card); border:1.5px solid var(--primary); border-radius:8px; box-shadow:0 8px 24px rgba(0,0,0,0.18); z-index:999; padding:6px;"></div>
+                </div>
+                <span id="online-colleagues-badge" class="badge" style="display:none; background:var(--success); font-size:11px;">🟢 В сети</span>
+                <span id="autosave-indicator" class="save-status global-save-badge" style="font-size:11px; color:var(--muted);">Сохранено</span>
+                <button class="btn btn-primary" onclick="AppCabinet.open()">📅 Мой кабинет</button>
+                <button class="btn btn-outline" onclick="AppStorage.manualSave()">💾 Сохранить</button>
+                <button class="btn btn-outline" onclick="AppCore.toggleSettingsModal(true)">⚙️ Настройки</button>
+                <button class="btn btn-outline" onclick="AppCore.logoutProfile()">👤 Сменить профиль</button>
+            </div>
+        </header>
+
+        <main class="main-content">
+            <div class="section-header">
+                <h3>Мои классы</h3>
+                <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                    <button class="btn btn-outline" onclick="AppClasses.importFromJournalsFolder()">📂 Загрузить из папки Журналы_классов</button>
+                    <button class="btn btn-outline" onclick="AppStorage.importArchiveFolderAll()">📚 Архив прошлых лет (Excel)</button>
+                    <button class="btn btn-outline" onclick="AppClasses.promoteAllClassesToNextYear()">🎓 Новый учебный год (перевод + архив)</button>
+                    <button class="btn btn-primary" onclick="AppCore.promptNewClass()">+ Создать класс</button>
+                </div>
+            </div>
+            <div id="classes-grid" class="classes-grid"></div>
+                        <div class="toolbar-row" style="margin-bottom:14px; justify-content:space-between; background:var(--card); padding:10px 14px; border:1px solid var(--border); border-radius:8px;">
+                <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+                    <span style="font-size:13px; color:var(--muted); font-weight:600;">Параллель:</span>
+                    <select id="filter-class-parallel" onchange="AppCore.renderDashboard()" style="padding:5px 10px; font-size:13px;">
+                        <option value="all">Все классы</option>
+                        <option value="primary">Начальная школа (1–4)</option>
+                        <option value="middle">Основная школа (5–9)</option>
+                        <option value="high">Старшая школа (10–11)</option>
+                        <option value="1">1 классы</option>
+                        <option value="2">2 классы</option>
+                        <option value="3">3 классы</option>
+                        <option value="4">4 классы</option>
+                        <option value="5">5 классы</option>
+                        <option value="6">6 классы</option>
+                        <option value="7">7 классы</option>
+                        <option value="8">8 классы</option>
+                        <option value="9">9 классы</option>
+                        <option value="10">10 классы</option>
+                        <option value="11">11 классы</option>
+                    </select>
+                </div>
+                <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+                    <span style="font-size:13px; color:var(--muted); font-weight:600;">Сортировка:</span>
+                    <select id="sort-class-order" onchange="AppCore.renderDashboard()" style="padding:5px 10px; font-size:13px;">
+                        <option value="asc">По возрастанию (1А → 11Б)</option>
+                        <option value="desc">По убыванию (11Б → 1А)</option>
+                        <option value="count_desc">По кол-ву учеников (больше → меньше)</option>
+                    </select>
+                </div>
+            </div>
+        </main>
+    </div>
+    <!-- ЭКРАН 3: РАБОТА С КЛАССОМ (5 ВКЛАДОК) -->
+    <div id="screen-class" class="screen">
+        <header class="class-header">
+            <div class="class-header-left">
+                <button class="btn btn-outline" onclick="AppClasses.backToDashboard()">← К списку классов</button>
+                <h2 id="class-title-header">Класс</h2>
+                <button class="btn btn-outline" style="padding:4px 8px; font-size:12px;" onclick="AppClasses.renameCurrentClass()" title="Переименовать класс">✏️</button>
+            </div>
+            <div style="display:flex; align-items:center; gap:8px;">
+                <span class="global-save-badge" style="font-size:11px; color:var(--muted); white-space:nowrap;">Сохранено</span>
+                <button class="btn btn-outline" style="padding:6px 10px; font-size:13px;" onclick="AppStorage.manualSave()">💾 Сохранить</button>
+                <button class="btn btn-outline" onclick="AppCore.toggleSettingsModal(true)">⚙️ Настройки</button>
+            </div>
+        </header>
+
+        <nav class="class-tabs">
+            <button class="class-tab-btn active" data-tab="tab-students" onclick="AppClasses.switchTab('tab-students')">1. Список класса</button>
+            <button class="class-tab-btn" data-tab="tab-sociometry" onclick="AppClasses.switchTab('tab-sociometry')">2. Социометрия</button>
+            <button class="class-tab-btn" data-tab="tab-methods" onclick="AppClasses.switchTab('tab-methods')">3. Методики и бланки</button>
+            <button class="class-tab-btn" data-tab="tab-input" onclick="AppClasses.switchTab('tab-input')">4. Ввод результатов</button>
+            <button class="class-tab-btn" data-tab="tab-reports" onclick="AppClasses.switchTab('tab-reports')">5. Итоги и Отчёты</button>
+        </nav>
+
+        <main class="main-content">
+            <!-- Вкладка 1: Список класса -->
+            <div id="tab-students" class="class-tab-pane active">
+                <div class="toolbar-row">
+                    <button class="btn btn-primary" onclick="document.getElementById('modal-import').classList.add('open')">📥 Импорт списка (Excel / CSV)</button>
+                    <input type="text" id="manual-student-fio" placeholder="Фамилия Имя (добавить вручную)" style="width:280px;" onkeydown="if(event.key==='Enter') AppClasses.addStudentManual()">
+                    <button class="btn btn-success" onclick="AppClasses.addStudentManual()">+ Добавить</button>
+                    <label style="margin-left:auto; display:flex; align-items:center; gap:6px; font-size:13px; cursor:pointer;">
+                        <input type="checkbox" id="toggle-archived" onchange="AppClasses.renderStudentsTable()"> Показать выбывших
+                    </label>
+                </div>
+                <table class="data-table">
+                    <thead>
+                        <tr>
+                            <th style="width:45px;">№</th>
+                            <th>Фамилия Имя (нажмите для открытия карты)</th>
+                            <th style="width:70px; text-align:center;">Пол</th>
+                            <th style="width:140px;">Пометка</th>
+                            <th style="width:60px; text-align:center;"></th>
+                        </tr>
+                    </thead>
+                    <tbody id="students-tbody"></tbody>
+                </table>
+            </div>
+
+            <!-- Вкладка 2: Социометрия -->
+            <div id="tab-sociometry" class="class-tab-pane"></div>
+
+            <!-- Вкладка 3: Методики и бланки -->
+            <div id="tab-methods" class="class-tab-pane"></div>
+
+            <!-- Вкладка 4: Ввод результатов -->
+            <div id="tab-input" class="class-tab-pane"></div>
+
+            <!-- Вкладка 5: Итоги и Отчёты -->
+            <div id="tab-reports" class="class-tab-pane"></div>
+        </main>
+    </div>
+
+    <!-- МОДАЛЬНОЕ ОКНО ИМПОРТА СПИСКА УЧЕНИКОВ -->
+    <div id="modal-import" class="modal" onclick="if(event.target===this) this.classList.remove('open')">
+        <div class="modal-content" style="width:540px; max-width:95vw; padding:18px;">
+            <div class="modal-header" style="margin-bottom:12px;">
+                <h3>📥 Импорт списка учеников класса</h3>
+                <button class="close-btn" onclick="document.getElementById('modal-import').classList.remove('open')">✖</button>
+            </div>
+            <div style="display:flex; flex-direction:column; gap:14px; font-size:13.5px;">
+                <div style="background:rgba(37,99,235,0.06); border:1px solid rgba(37,99,235,0.25); padding:10px; border-radius:8px;">
+                    <b>Способ 1. Загрузить файл Excel (.xlsx, .xls) или CSV из электронного журнала:</b>
+                    <input type="file" id="import-excel-file" accept=".xlsx,.xls,.csv" style="margin-top:8px; width:100%;" onchange="AppClasses.handleExcelOrCsvUpload(event)">
+                    <div style="font-size:11.5px; color:var(--muted); margin-top:4px;">Программа сама найдёт столбец с ФИО (и пол, если он указан в таблице) и пропустит шапку журнала.</div>
+                </div>
+                <div style="border-top:1px solid var(--border); padding-top:10px;">
+                    <b>Способ 2. Вставить скопированный столбец из Excel или списка:</b>
+                    <textarea id="paste-students-area" rows="5" style="width:100%; margin-top:6px;" placeholder="Выделите фамилии в Excel, нажмите Ctrl+C и вставьте сюда (Ctrl+V)..."></textarea>
+                    <button class="btn btn-primary" style="margin-top:6px; width:100%;" onclick="AppClasses.importFromPaste()">✅ Загрузить из вставленного текста</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- МОДАЛЬНОЕ ОКНО КАРТЫ УЧЕНИКА + АРХИВ ПРОШЛЫХ ЛЕТ -->
+    <div id="student-drawer" class="modal" onclick="if(event.target===this) AppClasses.closeStudentCard()">
+        <div class="modal-content" style="width:560px; max-width:95vw; padding:18px;">
+            <div class="modal-header" style="margin-bottom:12px;">
+                <h3>👤 Индивидуальная карта ученика</h3>
+                <button class="close-btn" onclick="AppClasses.closeStudentCard()">✖</button>
+            </div>
+            <div style="display:flex; flex-direction:column; gap:10px; font-size:14px;">
+                <div style="display:grid; grid-template-columns:1fr 140px; gap:8px;">
+                    <label>ФИО ученика:<input type="text" id="card-student-fio" style="width:100%; margin-top:4px;"></label>
+                    <label>Пол:
+                        <select id="card-student-gender" style="width:100%; margin-top:4px;">
+                            <option value="М">Мужской (М)</option>
+                            <option value="Ж">Женский (Ж)</option>
+                        </select>
+                    </label>
+                </div>
+                <label>Краткая пометка (например: ОВЗ, Группа риска, Староста):<input type="text" id="card-student-note" style="width:100%; margin-top:4px;"></label>
+                <label>Психолого-педагогические заметки и динамика:<textarea id="card-student-history" rows="3" style="width:100%; margin-top:4px;"></textarea></label>
+
+                <!-- Блок архива диагностики за прошлые учебные годы -->
+                <div style="border-top:1.5px solid var(--border); padding-top:10px; margin-top:4px;">
+                    <div style="font-weight:700; margin-bottom:6px; display:flex; justify-content:space-between; align-items:center;">
+                        <span>📚 Архив диагностики за прошлые учебные годы</span>
+                        <span style="font-size:11px; color:var(--muted); font-weight:400;">Помечается как архив</span>
+                    </div>
+                    <div id="card-student-archive-list" style="display:flex; flex-direction:column; gap:6px; max-height:160px; overflow-y:auto; margin-bottom:8px;"></div>
+                    <div style="background:var(--bg); border:1px solid var(--border); border-radius:8px; padding:8px; display:flex; flex-direction:column; gap:6px;">
+                        <div style="display:grid; grid-template-columns:115px 1fr; gap:6px;">
+                            <input type="text" id="arch-year" placeholder="2024/2025" value="2024/2025" style="font-size:12.5px; padding:5px 8px;">
+                            <input type="text" id="arch-method" list="arch-methods-datalist" placeholder="Название методики (или выберите из списка)" style="font-size:12.5px; padding:5px 8px;">
+                            <datalist id="arch-methods-datalist"></datalist>
+                        </div>
+                        <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
+                            <input type="text" id="arch-result" placeholder="Балл или готовая интерпретация (напр.: 14 б. — Низкая мотивация)" style="flex:1; min-width:200px; font-size:12.5px; padding:5px 8px;">
+                            <label style="font-size:12px; display:flex; align-items:center; gap:4px; cursor:pointer;">
+                                <input type="checkbox" id="arch-risk"> Риск
+                            </label>
+                            <button class="btn btn-outline" style="padding:4px 10px; font-size:12px;" onclick="AppClasses.addArchiveEntry()">+ В архив</button>
+                        </div>
+                    </div>
+                </div>
+
+                <button class="btn btn-success" style="margin-top:4px;" onclick="AppClasses.saveStudentCard()">💾 Сохранить карту ученика</button>
+            </div>
+        </div>
+    </div>
+
+    <script src="xlsx.full.min.js"></script>
+    <script src="methods_db.js"></script>
+    <script src="consultation_db.js"></script>
+    <script>window.SOCIOGRAF_OFFLINE_ONLY = true;</script>
+    <script src="storage.js"></script>
+    <script src="classes.js"></script>
+    <script src="sociometry.js"></script>
+    <script src="sociogram.js"></script>
+    <script src="methods.js"></script>
+    <script src="results_input.js"></script>
+    <script src="cabinet.js"></script>
+    <script src="reports.js"></script>
+    <script src="app.js"></script>
+</body>
+</html>
+

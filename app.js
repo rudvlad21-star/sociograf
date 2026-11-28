@@ -1,42 +1,114 @@
 const AppCore = {
-    data: { profiles: [] },
+    storageKey: 'sociograf_data_v2',
     currentProfileId: null,
-    localKey: 'sociograf_local_backup_v1',
+    data: {
+        profiles: [],
+        sharedClasses: [],
+        lastPromotedYear: ''
+    },
+
+    getDefaultProfileSettings() {
+        return {
+            theme: 'light',
+            fontScale: 100,
+            autosaveMode: '5',
+            dismissedHints: []
+        };
+    },
 
     init() {
         this.loadLocal();
+        this.migrateSharedClasses();
+        this.applySettings();
         this.renderProfiles();
-        if (typeof AppStorage !== 'undefined' && AppStorage.checkSavedFolder) {
-            AppStorage.checkSavedFolder();
+        if (typeof AppStorage !== 'undefined') {
+            if (AppStorage.startHourlySnapshotLoop) AppStorage.startHourlySnapshotLoop();
+            if (AppStorage.checkSavedFolder) AppStorage.checkSavedFolder();
         }
     },
 
     loadLocal() {
         try {
-            const raw = localStorage.getItem(this.localKey);
+            const raw = localStorage.getItem(this.storageKey) || localStorage.getItem('sociograf_data_v1');
             if (raw) {
                 const parsed = JSON.parse(raw);
-                if (parsed && Array.isArray(parsed.profiles)) {
-                    this.data = parsed;
-                }
+                if (parsed && Array.isArray(parsed.profiles)) this.data.profiles = parsed.profiles;
+                if (parsed && Array.isArray(parsed.sharedClasses)) this.data.sharedClasses = parsed.sharedClasses;
+                if (parsed && parsed.lastPromotedYear) this.data.lastPromotedYear = parsed.lastPromotedYear;
             }
         } catch (e) {
-            console.error("Ошибка чтения локальной памяти:", e);
+            console.error("Ошибка чтения localStorage:", e);
         }
+    },
+
+    // Объединение классов из старых профилей в единую школьную базу без дубликатов
+    migrateSharedClasses() {
+        if (!Array.isArray(this.data.sharedClasses)) this.data.sharedClasses = [];
+        let changed = false;
+
+        (this.data.profiles || []).forEach(prof => {
+            if (!prof.settings || !prof.settings.fontScale) {
+                prof.settings = { ...this.getDefaultProfileSettings(), ...(prof.settings || {}) };
+            }
+            if (!Array.isArray(prof.hiddenMethodIds)) prof.hiddenMethodIds = [];
+            if (!Array.isArray(prof.customMethods)) prof.customMethods = [];
+            if (!prof.methodOverrides) prof.methodOverrides = {};
+
+            if (Array.isArray(prof.classes) && prof.classes.length > 0) {
+                prof.classes.forEach(oldCls => {
+                    const normName = String(oldCls.name || '').replace(/\s+/g, '').toUpperCase();
+                    let target = this.data.sharedClasses.find(c => String(c.name || '').replace(/\s+/g, '').toUpperCase() === normName);
+                    if (!target) {
+                        this.data.sharedClasses.push(JSON.parse(JSON.stringify(oldCls)));
+                    } else {
+                        // Аккуратно сливаем учеников и результаты
+                        (oldCls.students || []).forEach(st => {
+                            if (!target.students.some(x => x.fio.toLowerCase() === st.fio.toLowerCase())) {
+                                target.students.push(JSON.parse(JSON.stringify(st)));
+                            }
+                        });
+                        if (oldCls.methodResults) {
+                            if (!target.methodResults) target.methodResults = {};
+                            Object.entries(oldCls.methodResults).forEach(([mId, resMap]) => {
+                                target.methodResults[mId] = { ...(target.methodResults[mId] || {}), ...resMap };
+                            });
+                        }
+                    }
+                });
+                prof.classes = [];
+                changed = true;
+            }
+        });
+
+        if (changed) this.saveLocal();
+    },
+
+    getSharedClasses() {
+        if (!Array.isArray(this.data.sharedClasses)) this.data.sharedClasses = [];
+        return this.data.sharedClasses;
     },
 
     saveLocal() {
         try {
-            localStorage.setItem(this.localKey, JSON.stringify(this.data));
+            localStorage.setItem(this.storageKey, JSON.stringify(this.data));
         } catch (e) {
-            console.error("Ошибка записи в локальную память:", e);
+            console.error("Ошибка записи localStorage:", e);
         }
     },
 
     triggerDataChange() {
         this.saveLocal();
-        if (typeof AppStorage !== 'undefined' && AppStorage.dirHandle) {
-            AppStorage.saveToFolder();
+        const prof = this.getCurrentProfile();
+        const mode = prof?.settings?.autosaveMode || '5';
+        if (mode === 'instant' && typeof AppStorage !== 'undefined') {
+            if (!AppStorage.isOfflineMode() && AppStorage.getYaToken()) {
+                AppStorage.syncSmartToYandex(prof);
+            } else if (AppStorage.dirHandle) {
+                AppStorage.saveToFolder();
+            } else {
+                const now = new Date().toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+                AppStorage.updateSaveBadge(`💻 В память браузера (${now})`, 'var(--muted)');
+            }
         }
     },
 
@@ -44,33 +116,40 @@ const AppCore = {
         return this.data.profiles.find(p => p.id === this.currentProfileId) || null;
     },
 
-    // Форматирование ФИО по настройке профиля (Фамилия И.О. или полное)
-    formatStudentName(fio) {
-        if (!fio) return '';
+    getCurrentSettings() {
         const prof = this.getCurrentProfile();
-        const mode = (prof && prof.settings && prof.settings.nameFormat) || 'short';
-        if (mode === 'full') return fio;
-        const parts = fio.trim().split(/\s+/);
-        if (parts.length >= 3) return `${parts[0]} ${parts[1][0]}.${parts[2][0]}.`;
-        if (parts.length === 2) return `${parts[0]} ${parts[1][0]}.`;
-        return fio;
+        if (prof) {
+            if (!prof.settings || !prof.settings.fontScale) {
+                prof.settings = { ...this.getDefaultProfileSettings(), ...(prof.settings || {}) };
+            }
+            return prof.settings;
+        }
+        return this.getDefaultProfileSettings();
+    },
+
+    formatStudentName(fio) {
+        const parts = (fio || '').trim().split(/\s+/);
+        if (parts.length >= 2) {
+            return `${parts.at(0)} ${parts.at(1).at(0)}.`;
+        }
+        return fio || '';
     },
     renderProfiles() {
-        const grid = document.getElementById('profiles-list') || document.getElementById('profiles-grid');
+        const grid = document.getElementById('profiles-list');
         if (!grid) return;
+        const sharedCount = this.getSharedClasses().length;
+
         if (this.data.profiles.length === 0) {
-            grid.innerHTML = '<p style="color:var(--muted); grid-column: 1/-1;">Профилей пока нет. Создайте свой профиль ниже или подключите рабочую папку с базой.</p>';
+            grid.innerHTML = '<div style="grid-column:1/-1; color:var(--muted); padding:16px;">Профилей пока нет. Создайте свой профиль ниже или подключите папку / Яндекс.Диск.</div>';
             return;
         }
 
         grid.innerHTML = this.data.profiles.map(p => `
             <div class="profile-card" onclick="AppCore.selectProfile('${p.id}')">
                 <button class="delete-prof-btn" onclick="event.stopPropagation(); AppCore.deleteProfile('${p.id}')" title="Удалить профиль">✖</button>
-                <h3>${p.name}</h3>
-                <p>${p.role || 'Педагог-психолог'}</p>
-                <div style="margin-top:8px; font-size:12px; color:var(--primary); font-weight:600;">
-                    Классов: ${(p.classes || []).length}
-                </div>
+                <div style="font-weight:700; font-size:17px; color:var(--primary); margin-bottom:4px;">${p.name}</div>
+                <div style="font-size:13px; color:var(--muted); margin-bottom:10px;">${p.role || 'Педагог-психолог'}</div>
+                <div style="font-size:12px; color:var(--text);">Общая база школы: <b>${sharedCount}</b> кл.</div>
             </div>
         `).join('');
     },
@@ -78,15 +157,22 @@ const AppCore = {
     createProfile() {
         const nameInp = document.getElementById('new-profile-name');
         const roleInp = document.getElementById('new-profile-role');
-        const name = (nameInp.value || '').trim();
-        if (!name) return alert("Введите ФИО психолога!");
+        const name = (nameInp?.value || '').trim();
+        const role = (roleInp?.value || '').trim();
+
+        if (!name) {
+            alert("Введите ФИО педагога-психолога!");
+            return;
+        }
 
         const newProf = {
             id: 'prof_' + Date.now(),
             name: name,
-            role: (roleInp.value || '').trim() || 'Педагог-психолог',
-            settings: { theme: 'light', fontSize: 16, nameFormat: 'short', autosave: '1' },
-            classes: [],
+            role: role || 'Педагог-психолог',
+            settings: this.getDefaultProfileSettings(),
+            customMethods: [],
+            hiddenMethodIds: [],
+            methodOverrides: {},
             cabinetEvents: []
         };
 
@@ -97,181 +183,303 @@ const AppCore = {
         this.renderProfiles();
     },
 
-    deleteProfile(id) {
-        if (!confirm("Удалить профиль и все его классы? Это действие необратимо.")) return;
-        this.data.profiles = this.data.profiles.filter(p => p.id !== id);
-        this.triggerDataChange();
+    deleteProfile(profId) {
+        if (!confirm("Удалить личный профиль специалиста? Общая база классов школы при этом сохранится.")) return;
+        this.data.profiles = this.data.profiles.filter(p => p.id !== profId);
+        this.saveLocal();
+        if (typeof AppStorage !== 'undefined' && AppStorage.deleteProfileFromYandex) {
+            AppStorage.deleteProfileFromYandex(profId);
+        }
         this.renderProfiles();
     },
 
-    selectProfile(id) {
-        this.currentProfileId = id;
+    selectProfile(profId) {
+        this.currentProfileId = profId;
         const prof = this.getCurrentProfile();
         if (!prof) return;
 
         document.getElementById('screen-profiles').classList.remove('active');
         document.getElementById('screen-dashboard').classList.add('active');
-        document.getElementById('current-profile-badge').textContent = `${prof.name} (${prof.role})`;
-
-        this.applySettings(prof.settings || {});
-        if (typeof AppStorage !== 'undefined' && AppStorage.setupAutosave) {
-            AppStorage.setupAutosave((prof.settings && prof.settings.autosave) || '1');
-        }
+        document.getElementById('current-profile-badge').textContent = prof.name;
+        this.applySettings();
         this.renderDashboard();
     },
 
     logoutProfile() {
         this.currentProfileId = null;
         document.getElementById('screen-dashboard').classList.remove('active');
+        document.getElementById('screen-class').classList.remove('active');
         document.getElementById('screen-profiles').classList.add('active');
+        this.applySettings();
         this.renderProfiles();
-    },
-    renderDashboard() {
-        const prof = this.getCurrentProfile();
-        const grid = document.getElementById('classes-grid');
-        if (!prof || !grid) return;
-
-        if (!prof.classes || prof.classes.length === 0) {
-            grid.innerHTML = '<p style="color:var(--muted); grid-column: 1/-1;">Классов пока нет. Нажмите «+ Создать класс», чтобы начать работу.</p>';
-            return;
-        }
-
-        grid.innerHTML = prof.classes.map(cls => {
-            const activeCount = (cls.students || []).filter(s => s.status === 'active').length;
-            return `
-                <div class="class-card" onclick="AppClasses.openClass('${cls.id}')">
-                    <button class="delete-prof-btn" onclick="event.stopPropagation(); AppCore.deleteClass('${cls.id}')" title="Удалить класс">✖</button>
-                    <h3>${cls.name}</h3>
-                    <p style="color:var(--muted); margin:4px 0;">Учеников: <b>${activeCount}</b></p>
-                    <div style="margin-top:8px; font-size:12px; color:var(--primary);">Нажмите, чтобы открыть →</div>
-                </div>
-            `;
-        }).join('');
     },
 
     promptNewClass() {
-        const name = prompt("Введите название класса (например: 1 «А», 2 «Б» или 5 «В»):");
-        if (!name || !name.trim()) return;
-        const prof = this.getCurrentProfile();
-        if (!prof) return;
+        const raw = prompt("Введите название нового класса (например: 1А, 5Б или 9В):");
+        if (!raw || !raw.trim()) return;
+        const cleanName = raw.trim().toUpperCase();
+        const classes = this.getSharedClasses();
 
-        const newClass = {
+        if (classes.some(c => c.name.toUpperCase() === cleanName)) {
+            alert(`Класс ${cleanName} уже существует в общей базе школы!`);
+            return;
+        }
+
+        classes.push({
             id: 'cls_' + Date.now(),
-            name: name.trim(),
+            name: cleanName,
             students: [],
+            selectedMethods: [],
             assignedMethods: [],
-            methodResults: {},
-            sociometry: { criteria: ['С кем бы ты хотел сидеть за одной партой?', 'Кого бы ты позвал на день рождения?'], maxChoices: 3, allowNegative: true, choices: {} }
-        };
+            methodResults: {}
+        });
 
-        prof.classes.push(newClass);
         this.triggerDataChange();
         this.renderDashboard();
     },
 
     deleteClass(clsId) {
-        if (!confirm("Удалить этот класс и все его результаты?")) return;
-        const prof = this.getCurrentProfile();
-        if (!prof) return;
-        prof.classes = prof.classes.filter(c => c.id !== clsId);
+        const cls = this.getSharedClasses().find(c => c.id === clsId);
+        if (!cls) return;
+        const check = prompt(`Внимание! Класс «${cls.name}» будет удалён из общей базы для всех специалистов.\nДля подтверждения введите название класса (${cls.name}):`);
+        if (!check || check.trim().toUpperCase() !== cls.name.toUpperCase()) return;
+
+        if (typeof AppStorage !== 'undefined' && AppStorage.createHourlySnapshot) {
+            AppStorage.createHourlySnapshot(true);
+        }
+        this.data.sharedClasses = this.getSharedClasses().filter(c => c.id !== clsId);
         this.triggerDataChange();
         this.renderDashboard();
     },
 
-    toggleSettingsModal(show) {
-        const modal = document.getElementById('modal-settings');
-        if (!modal) return;
-        if (show) {
-            const prof = this.getCurrentProfile();
-            const st = (prof && prof.settings) || {};
-            document.getElementById('set-theme').value = st.theme || 'light';
-            document.getElementById('set-font-size').value = st.fontSize || 16;
-            document.getElementById('lbl-font-size').textContent = (st.fontSize || 16) + 'px';
-            document.getElementById('set-name-format').value = st.nameFormat || 'short';
-            document.getElementById('set-autosave').value = st.autosave || '1';
-            modal.classList.add('open');
-        } else {
-            modal.classList.remove('open');
+    renderDashboard() {
+        const grid = document.getElementById('classes-grid');
+        if (!grid) return;
+
+        const parallelFilter = document.getElementById('filter-class-parallel')?.value || 'all';
+        const sortOrder = document.getElementById('sort-class-order')?.value || 'asc';
+
+        let displayClasses = [...this.getSharedClasses()];
+
+        if (parallelFilter !== 'all') {
+            displayClasses = displayClasses.filter(c => {
+                const numMatch = String(c.name || '').match(/^(\d{1,2})/);
+                const grade = numMatch ? parseInt(numMatch.at(1), 10) : 0;
+                if (parallelFilter === 'primary') return grade >= 1 && grade <= 4;
+                if (parallelFilter === 'middle') return grade >= 5 && grade <= 9;
+                if (parallelFilter === 'high') return grade >= 10 && grade <= 11;
+                return grade === parseInt(parallelFilter, 10);
+            });
         }
-    },
 
-    updateSetting(key, val) {
-        const prof = this.getCurrentProfile();
-        if (!prof) return;
-        if (!prof.settings) prof.settings = {};
-        prof.settings[key] = val;
-        this.applySettings(prof.settings);
-        if (key === 'autosave' && typeof AppStorage !== 'undefined' && AppStorage.setupAutosave) {
-            AppStorage.setupAutosave(val);
+        displayClasses.sort((a, b) => {
+            if (sortOrder === 'count_desc') {
+                const countA = (a.students || []).filter(s => s.status === 'active').length;
+                const countB = (b.students || []).filter(s => s.status === 'active').length;
+                return countB - countA;
+            }
+            const cmp = String(a.name || '').localeCompare(String(b.name || ''), 'ru', { numeric: true, sensitivity: 'base' });
+            return sortOrder === 'desc' ? -cmp : cmp;
+        });
+
+        if (displayClasses.length === 0) {
+            grid.innerHTML = '<div style="grid-column:1/-1; color:var(--muted); padding:20px; text-align:center;">Классов по выбранному фильтру пока нет. Создайте класс вручную или загрузите из папки Журналы_классов.</div>';
+            return;
         }
-        this.triggerDataChange();
-    },
 
-    applySettings(st) {
-        document.documentElement.setAttribute('data-theme', st.theme || 'light');
-        document.documentElement.style.setProperty('--base-font', (st.fontSize || 16) + 'px');
+        grid.innerHTML = displayClasses.map(cls => {
+            const activeCount = (cls.students || []).filter(s => s.status === 'active').length;
+            const methodsCount = (cls.selectedMethods || cls.assignedMethods || []).length;
+            const hasSocio = cls.sociometry && (Object.keys(cls.sociometry.choices || {}).length > 0 || Object.keys(cls.sociometry.manualCounts || {}).length > 0);
+            return `
+                <div class="class-card" onclick="AppClasses.openClass('${cls.id}')">
+                    <button class="delete-prof-btn" onclick="event.stopPropagation(); AppCore.deleteClass('${cls.id}')" title="Удалить класс">✖</button>
+                    <div style="font-size:22px; font-weight:700; color:var(--primary); margin-bottom:6px;">Класс ${cls.name}</div>
+                    <div style="font-size:13.5px; margin-bottom:4px;">Учеников в списке: <b>${activeCount}</b></div>
+                    <div style="font-size:12.5px; color:var(--muted);">
+                        Методик: <b>${methodsCount}</b> &nbsp;|&nbsp; Социометрия: <b>${hasSocio ? 'проведена' : 'нет'}</b>
+                    </div>
+                </div>
+            `;
+        }).join('');
     },
-
     handleGlobalSearch(query) {
         const box = document.getElementById('global-search-results');
         if (!box) return;
+
         const q = (query || '').trim().toLowerCase();
         if (q.length < 2) {
             box.style.display = 'none';
             return;
         }
 
-        const prof = this.getCurrentProfile();
-        const classes = (prof && prof.classes) || [];
         const matches = [];
-
-        classes.forEach(cls => {
+        this.getSharedClasses().forEach(cls => {
             (cls.students || []).forEach(st => {
-                if (st.fio && st.fio.toLowerCase().includes(q)) {
-                    matches.push({ cls, st });
+                if ((st.fio || '').toLowerCase().includes(q)) {
+                    matches.push({ clsId: cls.id, clsName: cls.name, student: st });
                 }
             });
         });
 
-        box.style.display = 'block';
         if (matches.length === 0) {
-            box.innerHTML = '<div style="padding:10px; color:var(--muted); font-size:13px;">Ученик не найден</div>';
-            return;
+            box.innerHTML = '<div style="padding:8px; font-size:13px; color:var(--muted);">Ученики не найдены</div>';
+        } else {
+            box.innerHTML = matches.slice(0, 15).map(m => `
+                <div onclick="AppCore.openStudentFromSearch('${m.clsId}', '${m.student.id}')"
+                     style="padding:7px 10px; border-bottom:1px solid var(--border); cursor:pointer; display:flex; justify-content:space-between; align-items:center; font-size:13px;">
+                    <span><b>${m.student.fio}</b></span>
+                    <span class="badge">${m.clsName}</span>
+                </div>
+            `).join('');
+        }
+        box.style.display = 'block';
+    },
+
+    openStudentFromSearch(clsId, stId) {
+        const box = document.getElementById('global-search-results');
+        const inp = document.getElementById('global-student-search');
+        if (box) box.style.display = 'none';
+        if (inp) inp.value = '';
+        AppClasses.openClass(clsId);
+        setTimeout(() => AppClasses.openStudentCard(stId), 50);
+    },
+
+    renderHint(hintId, text) {
+        const s = this.getCurrentSettings();
+        const dismissed = s.dismissedHints || [];
+        if (dismissed.includes(hintId)) return '';
+        return `
+            <div style="background:rgba(37,99,235,0.08); border:1px solid rgba(37,99,235,0.25); border-radius:8px; padding:8px 12px; margin-bottom:12px; display:flex; justify-content:space-between; align-items:center; gap:10px; font-size:13px;">
+                <span>💡 ${text}</span>
+                <button class="close-btn" style="font-size:12px; padding:2px 6px;" onclick="AppCore.dismissHint('${hintId}')" title="Скрыть подсказку">✖</button>
+            </div>`;
+    },
+
+    dismissHint(hintId) {
+        const s = this.getCurrentSettings();
+        if (!Array.isArray(s.dismissedHints)) s.dismissedHints = [];
+        if (!s.dismissedHints.includes(hintId)) {
+            s.dismissedHints.push(hintId);
+            this.saveLocal();
+        }
+        if (typeof AppMethods !== 'undefined' && document.getElementById('tab-methods')?.classList.contains('active')) AppMethods.render();
+        if (typeof AppSociometry !== 'undefined' && document.getElementById('tab-sociometry')?.classList.contains('active')) AppSociometry.render();
+    },
+
+    resetHints() {
+        const s = this.getCurrentSettings();
+        s.dismissedHints = [];
+        this.saveLocal();
+        alert("Все подсказки снова включены!");
+    },
+
+    applySettings() {
+        const s = this.getCurrentSettings();
+        document.body.classList.remove('dark-theme', 'gray-theme', 'mint-theme', 'cream-theme');
+
+        if (s.theme === 'dark') {
+            document.body.classList.add('dark-theme');
+            document.documentElement.style.setProperty('--bg', '#0f172a');
+            document.documentElement.style.setProperty('--card', '#1e293b');
+            document.documentElement.style.setProperty('--text', '#f8fafc');
+            document.documentElement.style.setProperty('--muted', '#94a3b8');
+            document.documentElement.style.setProperty('--border', '#334155');
+        } else if (s.theme === 'gray') {
+            document.body.classList.add('gray-theme');
+            document.documentElement.style.setProperty('--bg', '#18181b');
+            document.documentElement.style.setProperty('--card', '#27272a');
+            document.documentElement.style.setProperty('--text', '#f4f4f5');
+            document.documentElement.style.setProperty('--muted', '#a1a1aa');
+            document.documentElement.style.setProperty('--border', '#3f3f46');
+        } else if (s.theme === 'mint') {
+            document.body.classList.add('mint-theme');
+            document.documentElement.style.setProperty('--bg', '#ecfdf5');
+            document.documentElement.style.setProperty('--card', '#ffffff');
+            document.documentElement.style.setProperty('--text', '#064e3b');
+            document.documentElement.style.setProperty('--muted', '#047857');
+            document.documentElement.style.setProperty('--border', '#a7f3d0');
+        } else if (s.theme === 'cream') {
+            document.body.classList.add('cream-theme');
+            document.documentElement.style.setProperty('--bg', '#fefce8');
+            document.documentElement.style.setProperty('--card', '#fffbeb');
+            document.documentElement.style.setProperty('--text', '#422006');
+            document.documentElement.style.setProperty('--muted', '#713f12');
+            document.documentElement.style.setProperty('--border', '#fde68a');
+        } else {
+            document.documentElement.style.setProperty('--bg', '#f8fafc');
+            document.documentElement.style.setProperty('--card', '#ffffff');
+            document.documentElement.style.setProperty('--text', '#0f172a');
+            document.documentElement.style.setProperty('--muted', '#64748b');
+            document.documentElement.style.setProperty('--border', '#e2e8f0');
         }
 
-        box.innerHTML = matches.map(m => `
-            <div style="padding:8px; border-bottom:1px solid var(--border); display:flex; justify-content:space-between; align-items:center; gap:8px; font-size:13px;">
-                <div>
-                    <b>${m.st.fio}</b>
-                    <div style="font-size:12px; color:var(--primary); font-weight:600;">Класс: ${m.cls.name} ${m.st.status === 'archived' ? '(архив)' : ''}</div>
+        const scale = Number(s.fontScale) || 100;
+        document.documentElement.style.setProperty('--base-font', `${Math.round(16 * scale / 100)}px`);
+
+        if (typeof AppStorage !== 'undefined' && AppStorage.setupAutosave) {
+            AppStorage.setupAutosave(s.autosaveMode || '5');
+        }
+    },
+    toggleSettingsModal(open) {
+        document.querySelectorAll('#modal-settings').forEach(el => el.remove());
+        if (!open) return;
+
+        const prof = this.getCurrentProfile();
+        const s = this.getCurrentSettings();
+        const modal = document.createElement('div');
+        modal.id = 'modal-settings';
+        modal.className = 'modal open';
+        modal.onclick = (e) => { if (e.target === modal) modal.remove(); };
+        document.body.appendChild(modal);
+
+        modal.innerHTML = `
+            <div class="modal-content" style="width:520px; max-width:95vw; padding:18px;">
+                <div class="modal-header" style="margin-bottom:14px;">
+                    <h3>⚙️ Личные настройки ${prof ? `(${prof.name})` : ''}</h3>
+                    <button class="close-btn" onclick="document.getElementById('modal-settings').remove()">✖</button>
                 </div>
-                <div style="display:flex; gap:4px; flex-shrink:0;">
-                    <button class="btn btn-outline" style="padding:4px 7px; font-size:11px;" title="Открыть класс"
-                            onclick="document.getElementById('global-search-results').style.display='none'; AppClasses.openClass('${m.cls.id}');">📂</button>
-                    <button class="btn btn-outline" style="padding:4px 7px; font-size:11px;" title="Записать на консультацию"
-                            onclick="document.getElementById('global-search-results').style.display='none'; AppCabinet.open(); AppCabinet.createNewEvent('individual'); AppCabinet.changeEventClass(AppCabinet.activeEventId, '${m.cls.id}'); AppCabinet.changeEventStudent(AppCabinet.activeEventId, '${m.st.id}');">📅</button>
-                    <button class="btn btn-outline" style="padding:4px 7px; font-size:11px;" title="Открыть характеристику по ГОСТ"
-                            onclick="document.getElementById('global-search-results').style.display='none'; AppClasses.openClass('${m.cls.id}'); AppClasses.switchTab('tab-reports'); AppReports.setDocType('student_char'); AppReports.selectStudent('${m.st.id}');">📝</button>
+                <div style="display:flex; flex-direction:column; gap:12px; font-size:14px;">
+                    <label><b>Тема оформления (только для вашего профиля):</b>
+                        <select style="width:100%; margin-top:4px;" onchange="AppCore.updateSetting('theme', this.value)">
+                            <option value="light" ${s.theme === 'light' ? 'selected' : ''}>☀️ Светлая классическая</option>
+                            <option value="gray" ${s.theme === 'gray' ? 'selected' : ''}>🌑 Графитовая тёмная (мягкая)</option>
+                            <option value="dark" ${s.theme === 'dark' ? 'selected' : ''}>🌙 Ночная глубокая тёмная</option>
+                            <option value="mint" ${s.theme === 'mint' ? 'selected' : ''}>🌿 Мятная спокойная</option>
+                            <option value="cream" ${s.theme === 'cream' ? 'selected' : ''}>📜 Тёплая пергаментная</option>
+                        </select>
+                    </label>
+                    <label><b>Масштаб текста:</b>
+                        <select style="width:100%; margin-top:4px;" onchange="AppCore.updateSetting('fontScale', Number(this.value))">
+                            <option value="90" ${s.fontScale === 90 ? 'selected' : ''}>Компактный (90%)</option>
+                            <option value="100" ${(s.fontScale || 100) === 100 ? 'selected' : ''}>Стандартный (100%)</option>
+                            <option value="110" ${s.fontScale === 110 ? 'selected' : ''}>Увеличенный (110%)</option>
+                            <option value="120" ${s.fontScale === 120 ? 'selected' : ''}>Крупный (120%)</option>
+                        </select>
+                    </label>
+                    <label><b>Режим автосохранения:</b>
+                        <select style="width:100%; margin-top:4px;" onchange="AppCore.updateSetting('autosaveMode', this.value)">
+                            <option value="instant" ${s.autosaveMode === 'instant' ? 'selected' : ''}>⚡ Мгновенно при каждом изменении</option>
+                            <option value="1" ${s.autosaveMode === '1' ? 'selected' : ''}>⏱️ Каждую 1 минуту</option>
+                            <option value="5" ${(s.autosaveMode || '5') === '5' ? 'selected' : ''}>⏱️ Каждые 5 минут</option>
+                            <option value="manual" ${s.autosaveMode === 'manual' ? 'selected' : ''}>✋ Только вручную (по кнопке Сохранить)</option>
+                        </select>
+                    </label>
+                    <div style="border-top:1px solid var(--border); padding-top:10px; display:flex; gap:8px; flex-wrap:wrap;">
+                        <button class="btn btn-primary" style="flex:1;" onclick="AppStorage.openSnapshotsModal()">⏪ Почасовые резервы (7 дней)</button>
+                        <button class="btn btn-outline" onclick="AppStorage.createBackup()">💾 Скачать (.json)</button>
+                        <button class="btn btn-outline" onclick="AppCore.resetHints()">💡 Подсказки</button>
+                    </div>
                 </div>
-            </div>
-        `).join('');
+            </div>`;
+    },
+
+    updateSetting(key, val) {
+        const s = this.getCurrentSettings();
+        s[key] = val;
+        this.saveLocal();
+        this.applySettings();
     }
 };
 
-document.addEventListener('click', (e) => {
-    const box = document.getElementById('global-search-results');
-    const inp = document.getElementById('global-student-search');
-    if (box && inp && !box.contains(e.target) && e.target !== inp) {
-        box.style.display = 'none';
-    }
-});
-
-window.onload = () => AppCore.init();
-
-AppCore.addProfile = function() {
-    this.createProfile();
-};
-
-
-
-
+window.addEventListener('DOMContentLoaded', () => AppCore.init());
