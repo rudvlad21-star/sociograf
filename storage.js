@@ -1,152 +1,165 @@
 const AppStorage = {
     dirHandle: null,
     fileName: 'sociograf_data.json',
-    dbName: 'SociografFolderDB',
-    yaTokenKey: 'sociograf_yandex_token_v1',
+    dbName: 'SociografFS_DB',
+    yaApiBase: 'https://yandex.net',
     yaBaseFolder: 'disk:/Социограф/',
-    yaApiBase: ['https:/', 'cloud-api.yandex.net', 'v1', 'disk', 'resources'].join('/'),
-    knownModified: {},
+    autosaveTimer: null,
+    snapshotTimer: null,
+    presenceTimer: null,
 
     isOfflineMode() {
         return Boolean(window.SOCIOGRAF_OFFLINE_ONLY);
     },
 
-    updateSaveBadge(text, color = 'var(--success)') {
-        document.querySelectorAll('.global-save-badge, #autosave-indicator').forEach(el => {
-            el.textContent = text;
-            el.style.color = color;
-        });
-    },
-
     getYaToken() {
-        return localStorage.getItem(this.yaTokenKey) || '';
+        if (this.isOfflineMode()) return '';
+        return localStorage.getItem('sociograf_ya_token') || '';
     },
 
     setYaToken(token) {
+        if (this.isOfflineMode()) return;
         const clean = (token || '').trim();
-        if (clean) localStorage.setItem(this.yaTokenKey, clean);
-        else localStorage.removeItem(this.yaTokenKey);
+        if (clean) localStorage.setItem('sociograf_ya_token', clean);
+        else localStorage.removeItem('sociograf_ya_token');
     },
 
-    // Умное слияние двух массивов классов без потери чужих результатов
-    mergeClassesArrays(localList, remoteList) {
-        const map = new Map();
-        (remoteList || []).forEach(c => {
-            const key = String(c.name || '').replace(/\s+/g, '').toUpperCase();
-            map.set(key, JSON.parse(JSON.stringify(c)));
-        });
-
-        (localList || []).forEach(loc => {
-            const key = String(loc.name || '').replace(/\s+/g, '').toUpperCase();
-            if (!map.has(key)) {
-                map.set(key, JSON.parse(JSON.stringify(loc)));
-                return;
-            }
-            const target = map.get(key);
-            // Сливаем учеников
-            (loc.students || []).forEach(st => {
-                const existingSt = target.students.find(x => x.fio.toLowerCase() === st.fio.toLowerCase());
-                if (!existingSt) {
-                    target.students.push(JSON.parse(JSON.stringify(st)));
-                } else {
-                    if (st.note) existingSt.note = st.note;
-                    if (st.status) existingSt.status = st.status;
-                    if (Array.isArray(st.archiveResults) && st.archiveResults.length > (existingSt.archiveResults?.length || 0)) {
-                        existingSt.archiveResults = JSON.parse(JSON.stringify(st.archiveResults));
-                    }
-                }
-            });
-            // Сливаем назначенные методики
-            const mSet = new Set([...(target.selectedMethods || []), ...(loc.selectedMethods || []), ...(target.assignedMethods || []), ...(loc.assignedMethods || [])]);
-            target.selectedMethods = [...mSet];
-            target.assignedMethods = [...mSet];
-
-            // Сливаем результаты диагностик по каждой методике и ученику
-            if (loc.methodResults) {
-                if (!target.methodResults) target.methodResults = {};
-                Object.entries(loc.methodResults).forEach(([mId, resMap]) => {
-                    target.methodResults[mId] = { ...(target.methodResults[mId] || {}), ...resMap };
-                });
-            }
-
-            // Сливаем социометрию
-            if (loc.sociometry) {
-                if (!target.sociometry) target.sociometry = JSON.parse(JSON.stringify(loc.sociometry));
-                else {
-                    target.sociometry.choices = { ...(target.sociometry.choices || {}), ...(loc.sociometry.choices || {}) };
-                    target.sociometry.manualCounts = { ...(target.sociometry.manualCounts || {}), ...(loc.sociometry.manualCounts || {}) };
-                }
-            }
-        });
-
-        return [...map.values()];
+    updateSaveBadge(text, colorVar) {
+        const badge = document.getElementById('save-status-badge');
+        if (!badge) return;
+        badge.textContent = text;
+        if (colorVar) badge.style.color = colorVar;
     },
 
     async connectYandexDisk() {
-        if (this.isOfflineMode()) return;
-        const current = this.getYaToken();
-        const token = prompt("Вставьте OAuth-токен Яндекс.Диска (начинается с y0_...):", current);
-        if (token === null) return;
-        this.setYaToken(token);
-        if (this.getYaToken()) {
-            await this.syncAllFromYandex(true);
-        } else {
-            this.updateCloudUI(false);
+        if (this.isOfflineMode()) {
+            alert("Вы работаете в автономной офлайн-версии. Облако Яндекс.Диска здесь отключено для работы без интернета.");
+            return;
         }
+        const current = this.getYaToken();
+        const entered = prompt(
+            "Подключение к общему облаку Яндекс.Диска:\n\n" +
+            "Вставьте ваш OAuth-токен (начинается с y0_...):",
+            current
+        );
+        if (entered === null) return;
+        const clean = entered.trim();
+        if (!clean) {
+            this.setYaToken('');
+            this.updateCloudUI(false);
+            return;
+        }
+        this.setYaToken(clean);
+        await this.syncAllFromYandex(true);
     },
 
+    mergeClassesArrays(localArr, remoteArr) {
+        const map = new Map();
+        (remoteArr || []).forEach(rc => map.set(rc.id, JSON.parse(JSON.stringify(rc))));
+
+        (localArr || []).forEach(lc => {
+            if (!map.has(lc.id)) {
+                map.set(lc.id, JSON.parse(JSON.stringify(lc)));
+                return;
+            }
+            const rc = map.get(lc.id);
+            const stMap = new Map();
+            (rc.students || []).forEach(s => stMap.set(s.id, s));
+            (lc.students || []).forEach(ls => {
+                if (!stMap.has(ls.id)) stMap.set(ls.id, ls);
+                else {
+                    const rs = stMap.get(ls.id);
+                    if (ls.note && !rs.note) rs.note = ls.note;
+                    if (Array.isArray(ls.archiveResults) && ls.archiveResults.length > (rs.archiveResults || []).length) {
+                        rs.archiveResults = ls.archiveResults;
+                    }
+                }
+            });
+            rc.students = Array.from(stMap.values());
+
+            const mSet = new Set([...(rc.selectedMethods || []), ...(lc.selectedMethods || [])]);
+            rc.selectedMethods = Array.from(mSet);
+            rc.assignedMethods = [...rc.selectedMethods];
+
+            if (!rc.methodResults) rc.methodResults = {};
+            Object.keys(lc.methodResults || {}).forEach(mId => {
+                if (!rc.methodResults[mId]) rc.methodResults[mId] = {};
+                Object.assign(rc.methodResults[mId], lc.methodResults[mId]);
+            });
+
+            if (lc.sociometry && Object.keys(lc.sociometry.choices || {}).length > 0) {
+                if (!rc.sociometry) rc.sociometry = lc.sociometry;
+                else {
+                    Object.assign(rc.sociometry.choices, lc.sociometry.choices);
+                    Object.assign(rc.sociometry.manualCounts || {}, lc.sociometry.manualCounts || {});
+                }
+            }
+        });
+
+        return Array.from(map.values());
+    },
     async syncAllFromYandex(showAlert = false) {
         if (this.isOfflineMode()) return;
         const token = this.getYaToken();
-        if (!token) return;
+        if (!token) {
+            this.updateCloudUI(false);
+            return;
+        }
 
         try {
+            this.updateSaveBadge('⏳ Синхронизация с Яндекс.Диском...', 'var(--primary)');
+
             await fetch(`${this.yaApiBase}?path=${encodeURIComponent('disk:/Социограф')}`, {
                 method: 'PUT',
                 headers: { Authorization: `OAuth ${token}` }
             }).catch(() => {});
 
             const listUrl = `${this.yaApiBase}?path=${encodeURIComponent(this.yaBaseFolder)}&limit=100`;
-            const res = await fetch(listUrl, { headers: { Authorization: `OAuth ${token}` } });
-            if (!res.ok) throw new Error("Неверный токен или нет доступа к Яндекс.Диску");
+            const listRes = await fetch(listUrl, { headers: { Authorization: `OAuth ${token}` } });
+            if (!listRes.ok) {
+                throw new Error('Неверный токен или нет доступа к Яндекс.Диску');
+            }
 
-            const meta = await res.json();
+            const meta = await listRes.json();
             const items = (meta._embedded && meta._embedded.items) || [];
-            const profileFiles = items.filter(it => it.type === 'file' && it.name.startsWith('profile_') && it.name.endsWith('.json'));
 
-            const loadedProfiles = [];
-            for (const f of profileFiles) {
-                const dlRes = await fetch(`${this.yaApiBase}/download?path=${encodeURIComponent(f.path)}`, {
+            const sharedItem = items.find(it => it.type === 'file' && it.name === 'shared_classes.json');
+            if (sharedItem) {
+                const dl = await fetch(`${this.yaApiBase}/download?path=${encodeURIComponent(sharedItem.path)}`, {
                     headers: { Authorization: `OAuth ${token}` }
                 });
-                if (!dlRes.ok) continue;
-                const dlData = await dlRes.json();
-                const fileRes = await fetch(dlData.href);
-                if (!fileRes.ok) continue;
-                const profObj = await fileRes.json();
-                if (profObj && profObj.id) {
-                    loadedProfiles.push(profObj);
-                    this.knownModified[profObj.id] = f.modified;
-                }
-            }
-
-            if (loadedProfiles.length > 0) {
-                AppCore.data.profiles = loadedProfiles;
-            }
-
-            // Загружаем общую базу классов школы (shared_classes.json)
-            const sharedMeta = items.find(it => it.type === 'file' && it.name === 'shared_classes.json');
-            if (sharedMeta) {
-                const dlRes = await fetch(`${this.yaApiBase}/download?path=${encodeURIComponent(sharedMeta.path)}`, {
-                    headers: { Authorization: `OAuth ${token}` }
-                });
-                if (dlRes.ok) {
-                    const dlData = await dlRes.json();
-                    const sRes = await fetch(dlData.href);
+                if (dl.ok) {
+                    const { href } = await dl.json();
+                    const sRes = await fetch(href, { referrerPolicy: 'no-referrer' });
                     if (sRes.ok) {
                         const remoteClasses = await sRes.json();
                         if (Array.isArray(remoteClasses)) {
                             AppCore.data.sharedClasses = this.mergeClassesArrays(AppCore.getSharedClasses(), remoteClasses);
+                        }
+                    }
+                }
+            }
+
+            const profileFiles = items.filter(it => it.type === 'file' && it.name.startsWith('profile_') && it.name.endsWith('.json'));
+            for (const pf of profileFiles) {
+                const dl = await fetch(`${this.yaApiBase}/download?path=${encodeURIComponent(pf.path)}`, {
+                    headers: { Authorization: `OAuth ${token}` }
+                });
+                if (dl.ok) {
+                    const { href } = await dl.json();
+                    const pRes = await fetch(href, { referrerPolicy: 'no-referrer' });
+                    if (pRes.ok) {
+                        const remProf = await pRes.json();
+                        if (remProf && remProf.id) {
+                            const idx = AppCore.data.profiles.findIndex(p => p.id === remProf.id);
+                            if (idx === -1) {
+                                AppCore.data.profiles.push(remProf);
+                            } else {
+                                const locProf = AppCore.data.profiles[idx];
+                                if ((remProf.updatedAt || 0) >= (locProf.updatedAt || 0)) {
+                                    AppCore.data.profiles[idx] = remProf;
+                                }
+                            }
                         }
                     }
                 }
@@ -162,201 +175,200 @@ const AppStorage = {
             this.updateSaveBadge(`☁️ Из облака (${now})`, 'var(--success)');
             this.updateCloudUI(true);
             this.startPresenceLoop();
-            if (showAlert) alert(`Яндекс.Диск синхронизирован! Профилей: ${loadedProfiles.length}, классов в общей базе: ${AppCore.getSharedClasses().length}`);
+
+            if (showAlert) alert('Яндекс.Диск успешно подключён! Общая школьная база классов и профили синхронизированы.');
         } catch (err) {
-            console.error("Ошибка синхронизации Яндекс.Диска:", err);
+            console.error('Ошибка синхронизации Яндекс.Диска:', err);
+            this.updateSaveBadge('⚠️ Ошибка облака', 'var(--danger)');
             this.updateCloudUI(false);
-            if (showAlert) alert("Ошибка подключения к Яндекс.Диску: " + err.message);
+            if (showAlert) alert('Ошибка подключения к Яндекс.Диску: ' + err.message);
         }
     },
-    async syncSmartToYandex(profObj) {
+
+    async syncSmartToYandex(targetProfile = null) {
         if (this.isOfflineMode()) return;
         const token = this.getYaToken();
         if (!token) return;
 
-        this.updateSaveBadge('☁️ Синхронизация...', 'var(--muted)');
-
         try {
-            if (profObj && profObj.id) {
-                const pPath = `${this.yaBaseFolder}profile_${profObj.id}.json`;
-                const upP = await fetch(`${this.yaApiBase}/upload?path=${encodeURIComponent(pPath)}&overwrite=true`, {
-                    headers: { Authorization: `OAuth ${token}` }
-                });
-                if (upP.ok) {
-                    const { href } = await upP.json();
-                    await fetch(href, { method: 'PUT', body: JSON.stringify(profObj, null, 2) });
-                }
-            }
+            const prof = targetProfile || AppCore.getCurrentProfile();
+            const sharedPath = `${this.yaBaseFolder}shared_classes.json`;
 
-            const sPath = `${this.yaBaseFolder}shared_classes.json`;
-            let mergedClasses = AppCore.getSharedClasses();
-            const dlCheck = await fetch(`${this.yaApiBase}/download?path=${encodeURIComponent(sPath)}`, {
+            const dl = await fetch(`${this.yaApiBase}/download?path=${encodeURIComponent(sharedPath)}`, {
                 headers: { Authorization: `OAuth ${token}` }
             });
-            if (dlCheck.ok) {
-                const { href } = await dlCheck.json();
-                const remRes = await fetch(href);
+            if (dl.ok) {
+                const { href } = await dl.json();
+                const remRes = await fetch(href, { referrerPolicy: 'no-referrer' });
                 if (remRes.ok) {
-                    const remList = await remRes.json();
-                    if (Array.isArray(remList)) {
-                        mergedClasses = this.mergeClassesArrays(mergedClasses, remList);
-                        AppCore.data.sharedClasses = mergedClasses;
-                        AppCore.saveLocal();
+                    const remClasses = await remRes.json();
+                    if (Array.isArray(remClasses)) {
+                        AppCore.data.sharedClasses = this.mergeClassesArrays(AppCore.getSharedClasses(), remClasses);
                     }
                 }
             }
 
-            const upS = await fetch(`${this.yaApiBase}/upload?path=${encodeURIComponent(sPath)}&overwrite=true`, {
+            const upShared = await fetch(`${this.yaApiBase}/upload?path=${encodeURIComponent(sharedPath)}&overwrite=true`, {
                 headers: { Authorization: `OAuth ${token}` }
             });
-            if (upS.ok) {
-                const { href } = await upS.json();
-                await fetch(href, { method: 'PUT', body: JSON.stringify(mergedClasses, null, 2) });
+            if (upShared.ok) {
+                const { href } = await upShared.json();
+                await fetch(href, {
+                    method: 'PUT',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(AppCore.getSharedClasses(), null, 2)
+                });
+            }
+
+            if (prof) {
+                prof.updatedAt = Date.now();
+                const profCopy = JSON.parse(JSON.stringify(prof));
+                delete profCopy.classes;
+                const profPath = `${this.yaBaseFolder}profile_${prof.id}.json`;
+                const upProf = await fetch(`${this.yaApiBase}/upload?path=${encodeURIComponent(profPath)}&overwrite=true`, {
+                    headers: { Authorization: `OAuth ${token}` }
+                });
+                if (upProf.ok) {
+                    const { href } = await upProf.json();
+                    await fetch(href, {
+                        method: 'PUT',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify(profCopy, null, 2)
+                    });
+                }
             }
 
             const now = new Date().toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
             this.updateSaveBadge(`☁️ В облако (${now})`, 'var(--success)');
         } catch (err) {
-            console.error("Ошибка записи в Яндекс.Диск:", err);
-            this.updateSaveBadge('⚠️ Ошибка облака', 'var(--danger)');
+            this.updateSaveBadge('⚠️ Нет связи с облаком', 'var(--danger)');
         }
     },
-
-    async deleteProfileFromYandex(profId) {
-        if (this.isOfflineMode()) return;
-        const token = this.getYaToken();
-        if (!token || !profId) return;
-        const filePath = `${this.yaBaseFolder}profile_${profId}.json`;
-        await fetch(`${this.yaApiBase}?path=${encodeURIComponent(filePath)}&permanently=true`, {
-            method: 'DELETE',
-            headers: { Authorization: `OAuth ${token}` }
-        }).catch(() => {});
-    },
-
     startHourlySnapshotLoop() {
-        this.createHourlySnapshot(false);
         if (this.snapshotTimer) clearInterval(this.snapshotTimer);
-        this.snapshotTimer = setInterval(() => this.createHourlySnapshot(false), 3600 * 1000);
+        setTimeout(() => this.createHourlySnapshot(false), 15000);
+        this.snapshotTimer = setInterval(() => this.createHourlySnapshot(false), 60 * 60 * 1000);
     },
 
-    async createHourlySnapshot(forceNow = false) {
-        if (!AppCore.data.profiles.length && !AppCore.getSharedClasses().length) return;
-        const now = new Date();
-        const pad = n => String(n).padStart(2, '0');
-        const dateKey = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}_${pad(now.getHours())}`;
-        const snapId = forceNow ? `${dateKey}_${pad(now.getMinutes())}` : dateKey;
+    async createHourlySnapshot(force = false) {
+        try {
+            const now = Date.now();
+            const lastSnap = Number(localStorage.getItem('sociograf_last_snap_ts') || '0');
+            if (!force && now - lastSnap < 55 * 60 * 1000) return;
 
-        const snapshotObj = {
-            id: snapId,
-            ts: now.getTime(),
-            label: `${pad(now.getDate())}.${pad(now.getMonth() + 1)}.${now.getFullYear()} ${pad(now.getHours())}:${pad(now.getMinutes())}`,
-            classesCount: AppCore.getSharedClasses().length,
-            payload: JSON.stringify(AppCore.data)
-        };
+            const db = await this.openSnapshotsDB();
+            if (!db) return;
 
-        await new Promise((resolve) => {
+            const d = new Date(now);
+            const label = d.toLocaleDateString('ru-RU') + ' ' + d.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+            const record = {
+                id: 'snap_' + now,
+                timestamp: now,
+                label: label,
+                classesCount: AppCore.getSharedClasses().length,
+                data: JSON.parse(JSON.stringify(AppCore.data))
+            };
+
+            await new Promise((resolve) => {
+                const tx = db.transaction('snapshots', 'readwrite');
+                const store = tx.objectStore('snapshots');
+                store.put(record);
+                tx.oncomplete = () => resolve();
+                tx.onerror = () => resolve();
+            });
+
+            localStorage.setItem('sociograf_last_snap_ts', String(now));
+
+            const sevenDaysMs = 7 * 24 * 60 * 60 * 1000;
+            const allSnaps = await this.getAllSnapshots();
+            const oldOnes = allSnaps.filter(s => now - s.timestamp > sevenDaysMs);
+            if (oldOnes.length > 0) {
+                const txDel = db.transaction('snapshots', 'readwrite');
+                const stDel = txDel.objectStore('snapshots');
+                oldOnes.forEach(o => stDel.delete(o.id));
+            }
+        } catch (err) {}
+    },
+
+    openSnapshotsDB() {
+        return new Promise((resolve) => {
             const req = indexedDB.open(this.dbName, 2);
             req.onupgradeneeded = () => {
                 const db = req.result;
                 if (!db.objectStoreNames.contains('handles')) db.createObjectStore('handles');
                 if (!db.objectStoreNames.contains('snapshots')) db.createObjectStore('snapshots', { keyPath: 'id' });
             };
-            req.onsuccess = () => {
-                const db = req.result;
-                if (!db.objectStoreNames.contains('snapshots')) return resolve();
-                const tx = db.transaction('snapshots', 'readwrite');
-                const store = tx.objectStore('snapshots');
-                store.put(snapshotObj);
-
-                const sevenDaysAgo = Date.now() - 7 * 24 * 3600 * 1000;
-                const allReq = store.getAll();
-                allReq.onsuccess = () => {
-                    (allReq.result || []).forEach(item => {
-                        if (item.ts < sevenDaysAgo) store.delete(item.id);
-                    });
-                };
-                tx.oncomplete = () => resolve();
-            };
-            req.onerror = () => resolve();
+            req.onsuccess = () => resolve(req.result);
+            req.onerror = () => resolve(null);
         });
-
-        if (this.dirHandle) {
-            try {
-                const resDir = await this.dirHandle.getDirectoryHandle('Резерв', { create: true });
-                const dayName = ['Вс', 'Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб'].at(now.getDay());
-                const ringFileName = `auto_${dayName}_${pad(now.getHours())}h.json`;
-                const fHandle = await resDir.getFileHandle(ringFileName, { create: true });
-                const wr = await fHandle.createWritable();
-                await wr.write(JSON.stringify(AppCore.data, null, 2));
-                await wr.close();
-            } catch (e) {}
-        }
     },
-    openSnapshotsModal() {
-        const req = indexedDB.open(this.dbName, 2);
-        req.onupgradeneeded = () => {
-            const db = req.result;
-            if (!db.objectStoreNames.contains('handles')) db.createObjectStore('handles');
-            if (!db.objectStoreNames.contains('snapshots')) db.createObjectStore('snapshots', { keyPath: 'id' });
-        };
-        req.onsuccess = () => {
-            const db = req.result;
+
+    async getAllSnapshots() {
+        const db = await this.openSnapshotsDB();
+        if (!db) return [];
+        return new Promise((resolve) => {
             const tx = db.transaction('snapshots', 'readonly');
-            const getAll = tx.objectStore('snapshots').getAll();
-            getAll.onsuccess = () => {
-                const list = (getAll.result || []).sort((a, b) => b.ts - a.ts);
-                document.querySelectorAll('#modal-snapshots').forEach(el => el.remove());
-                const modal = document.createElement('div');
-                modal.id = 'modal-snapshots';
-                modal.className = 'modal open';
-                modal.onclick = (e) => { if (e.target === modal) modal.remove(); };
-                document.body.appendChild(modal);
-
-                modal.innerHTML = `
-                    <div class="modal-content" style="width:540px; max-width:95vw; padding:18px;">
-                        <div class="modal-header" style="margin-bottom:10px;">
-                            <h3>⏪ Почасовые резервные копии (за последние 7 дней)</h3>
-                            <button class="close-btn" onclick="document.getElementById('modal-snapshots').remove()">✖</button>
-                        </div>
-                        <p style="font-size:12.5px; color:var(--muted); margin-top:0;">Система автоматически сохраняет снимок базы каждый час и хранит историю за 7 дней (плюс кольцевые файлы в папке <b>Резерв</b>).</p>
-                        <div style="display:flex; flex-direction:column; gap:6px; max-height:360px; overflow-y:auto;">
-                            ${list.length === 0 ? '<div style="padding:12px; color:var(--muted);">Снимков пока нет. Нажмите кнопку ниже, чтобы создать первый прямо сейчас.</div>' : list.map(s => `
-                                <div style="display:flex; justify-content:space-between; align-items:center; padding:8px 10px; border:1px solid var(--border); border-radius:6px; background:var(--bg); font-size:13px;">
-                                    <div><b>🕒 ${s.label}</b> &nbsp;<span style="color:var(--muted);">(классов: ${s.classesCount})</span></div>
-                                    <button class="btn btn-outline" style="padding:4px 10px; font-size:12px;" onclick="AppStorage.restoreSnapshot('${s.id}')">Восстановить</button>
-                                </div>
-                            `).join('')}
-                        </div>
-                        <div style="margin-top:12px; display:flex; justify-content:flex-end;">
-                            <button class="btn btn-success" onclick="AppStorage.createHourlySnapshot(true).then(() => AppStorage.openSnapshotsModal())">+ Создать снимок прямо сейчас</button>
-                        </div>
-                    </div>`;
+            const req = tx.objectStore('snapshots').getAll();
+            req.onsuccess = () => {
+                const arr = req.result || [];
+                arr.sort((a, b) => b.timestamp - a.timestamp);
+                resolve(arr);
             };
-        };
+            req.onerror = () => resolve([]);
+        });
     },
 
-    restoreSnapshot(snapId) {
-        if (!confirm("Восстановить базу из выбранного резервного снимка? Текущее состояние предварительно сохранится как отдельный снимок.")) return;
-        this.createHourlySnapshot(true).then(() => {
-            const req = indexedDB.open(this.dbName, 2);
-            req.onsuccess = () => {
-                const tx = req.result.transaction('snapshots', 'readonly');
-                const getReq = tx.objectStore('snapshots').get(snapId);
-                getReq.onsuccess = () => {
-                    const snap = getReq.result;
-                    if (!snap || !snap.payload) return;
-                    const parsed = JSON.parse(snap.payload);
-                    AppCore.data = parsed;
-                    AppCore.migrateSharedClasses();
-                    AppCore.applySettings();
-                    AppCore.saveLocal();
-                    AppCore.renderProfiles();
-                    if (AppCore.currentProfileId) AppCore.renderDashboard();
-                    document.getElementById('modal-snapshots')?.remove();
-                    alert(`База успешно восстановлена на момент ${snap.label}!`);
-                };
-            };
-        });
+    async openSnapshotsModal() {
+        await this.createHourlySnapshot(true);
+        const list = await this.getAllSnapshots();
+        document.querySelectorAll('#modal-snapshots').forEach(el => el.remove());
+
+        const modal = document.createElement('div');
+        modal.id = 'modal-snapshots';
+        modal.className = 'modal open';
+        modal.onclick = (e) => { if (e.target === modal) modal.remove(); };
+
+        modal.innerHTML = `
+            <div class="modal-content" style="width:620px; max-width:95vw; max-height:85vh; overflow-y:auto; padding:18px;">
+                <div class="modal-header" style="margin-bottom:12px;">
+                    <h3>⏪ Почасовые резервные копии (за последние 7 дней)</h3>
+                    <button class="close-btn" onclick="document.getElementById('modal-snapshots').remove()">✖</button>
+                </div>
+                <p style="font-size:13px; color:var(--muted); margin-top:0;">
+                    Система автоматически сохраняет снимок базы каждый час (до 168 точек за 7 дней). Вы можете откатиться на любой час:
+                </p>
+                <div style="display:flex; flex-direction:column; gap:8px;">
+                    ${list.length === 0 ? '<div style="color:var(--muted);">Резервных снимков пока нет.</div>' : list.map(s => `
+                        <div style="display:flex; justify-content:space-between; align-items:center; padding:8px 12px; border:1px solid var(--border); border-radius:6px; background:var(--bg); font-size:13px;">
+                            <div>
+                                <b>🕒 ${s.label}</b> &nbsp;
+                                <span class="badge">Классов в базе: ${s.classesCount || 0}</span>
+                            </div>
+                            <button class="btn btn-outline" style="padding:4px 10px; font-size:12px;" onclick="AppStorage.restoreSnapshot('${s.id}')">↩️ Откатиться сюда</button>
+                        </div>
+                    `).join('')}
+                </div>
+            </div>`;
+        document.body.appendChild(modal);
+    },
+
+    async restoreSnapshot(snapId) {
+        const list = await this.getAllSnapshots();
+        const found = list.find(x => x.id === snapId);
+        if (!found || !found.data) return;
+        if (!confirm(`Восстановить базу на момент ${found.label}?\nТекущее состояние будет заменено выбранной резервной копией.`)) return;
+
+        AppCore.data = JSON.parse(JSON.stringify(found.data));
+        AppCore.migrateSharedClasses();
+        AppCore.applySettings();
+        AppCore.saveLocal();
+        AppCore.renderProfiles();
+        if (AppCore.currentProfileId) AppCore.renderDashboard();
+        if (!this.isOfflineMode() && this.getYaToken()) {
+            await this.syncSmartToYandex(AppCore.getCurrentProfile());
+        }
+        document.getElementById('modal-snapshots')?.remove();
+        alert(`База успешно восстановлена на ${found.label}!`);
     },
 
     startPresenceLoop() {
@@ -369,19 +381,21 @@ const AppStorage = {
     async updatePresence() {
         if (this.isOfflineMode()) return;
         const token = this.getYaToken();
-        if (!token) return;
         const prof = AppCore.getCurrentProfile();
+        const badge = document.getElementById('online-peers-badge');
+        if (!token || !badge) return;
 
         try {
             if (prof) {
                 const pPath = `${this.yaBaseFolder}presence_${prof.id}.json`;
-                const upRes = await fetch(`${this.yaApiBase}/upload?path=${encodeURIComponent(pPath)}&overwrite=true`, {
+                const up = await fetch(`${this.yaApiBase}/upload?path=${encodeURIComponent(pPath)}&overwrite=true`, {
                     headers: { Authorization: `OAuth ${token}` }
                 });
-                if (upRes.ok) {
-                    const { href } = await upRes.json();
+                if (up.ok) {
+                    const { href } = await up.json();
                     await fetch(href, {
                         method: 'PUT',
+                        headers: { 'Content-Type': 'application/json' },
                         body: JSON.stringify({ id: prof.id, name: prof.name, ts: Date.now() })
                     });
                 }
@@ -393,33 +407,33 @@ const AppStorage = {
             if (!listRes.ok) return;
             const meta = await listRes.json();
             const items = (meta._embedded && meta._embedded.items) || [];
-            const pFiles = items.filter(it => it.type === 'file' && it.name.startsWith('presence_'));
+            const presFiles = items.filter(it => it.name.startsWith('presence_') && it.name.endsWith('.json'));
 
-            const onlineNames = [];
+            const activeNames = [];
             const now = Date.now();
-            for (const pf of pFiles) {
-                const modTime = new Date(pf.modified).getTime();
-                if (now - modTime < 120000) {
-                    const dl = await fetch(`${this.yaApiBase}/download?path=${encodeURIComponent(pf.path)}`, {
-                        headers: { Authorization: `OAuth ${token}` }
-                    });
-                    if (dl.ok) {
-                        const { href } = await dl.json();
-                        const dRes = await fetch(href);
-                        if (dRes.ok) {
-                            const info = await dRes.json();
-                            if (info.name) onlineNames.push(AppCore.formatStudentName(info.name));
+            for (const pf of presFiles) {
+                const dl = await fetch(`${this.yaApiBase}/download?path=${encodeURIComponent(pf.path)}`, {
+                    headers: { Authorization: `OAuth ${token}` }
+                });
+                if (dl.ok) {
+                    const { href } = await dl.json();
+                    const dRes = await fetch(href, { referrerPolicy: 'no-referrer' });
+                    if (dRes.ok) {
+                        const info = await dRes.json();
+                        if (info && info.name && (now - (info.ts || 0) < 120000)) {
+                            activeNames.push(info.name.split(' ').slice(0, 2).join(' '));
                         }
                     }
                 }
             }
 
-            const badge = document.getElementById('online-colleagues-badge');
-            if (badge) {
-                badge.style.display = onlineNames.length > 0 ? 'inline-block' : 'none';
-                badge.textContent = `🟢 В сети: ${onlineNames.join(', ')}`;
+            if (activeNames.length > 0) {
+                badge.style.display = 'inline-block';
+                badge.textContent = `🟢 В сети: ${activeNames.join(', ')}`;
+            } else {
+                badge.style.display = 'none';
             }
-        } catch (e) {}
+        } catch (err) {}
     },
     updateCloudUI(connected) {
         const box = document.getElementById('folder-status-box');
@@ -573,7 +587,6 @@ const AppStorage = {
                 </div>`;
         }
     },
-
     async loadFromFolder() {
         if (!this.dirHandle) return;
         try {
@@ -609,6 +622,7 @@ const AppStorage = {
             this.updateSaveBadge(`📁 В папку ПК (${now})`, 'var(--success)');
         } catch (err) {}
     },
+
     async manualSave() {
         AppCore.saveLocal();
         const now = new Date().toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
