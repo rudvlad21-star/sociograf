@@ -3,7 +3,7 @@ const AppStorage = {
     fileName: 'sociograf_data.json',
     dbName: 'SociografFolderDB',
     yaTokenKey: 'sociograf_yandex_token_v1',
-    yaBaseFolder: 'app:/',
+    yaBaseFolder: 'disk:/Социограф/',
     yaApiBase: ['https:/', 'cloud-api.yandex.net', 'v1', 'disk', 'resources'].join('/'),
     knownModified: {},
 
@@ -101,6 +101,11 @@ const AppStorage = {
         if (!token) return;
 
         try {
+            await fetch(`${this.yaApiBase}?path=${encodeURIComponent('disk:/Социограф')}`, {
+                method: 'PUT',
+                headers: { Authorization: `OAuth ${token}` }
+            }).catch(() => {});
+
             const listUrl = `${this.yaApiBase}?path=${encodeURIComponent(this.yaBaseFolder)}&limit=100`;
             const res = await fetch(listUrl, { headers: { Authorization: `OAuth ${token}` } });
             if (!res.ok) throw new Error("Неверный токен или нет доступа к Яндекс.Диску");
