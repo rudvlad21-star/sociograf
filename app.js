@@ -12,6 +12,8 @@ const AppCore = {
             theme: 'light',
             fontScale: 100,
             autosaveMode: '5',
+            nameOrder: 'fam_short_name', // 'fam_short_name' | 'name_short_fam' | 'fam_name' | 'name_fam' | 'full'
+            nameShortLen: 1,             // 1..6 букв сокращения
             dismissedHints: []
         };
     },
@@ -61,7 +63,6 @@ const AppCore = {
                     if (!target) {
                         this.data.sharedClasses.push(JSON.parse(JSON.stringify(oldCls)));
                     } else {
-                        // Аккуратно сливаем учеников и результаты
                         (oldCls.students || []).forEach(st => {
                             if (!target.students.some(x => x.fio.toLowerCase() === st.fio.toLowerCase())) {
                                 target.students.push(JSON.parse(JSON.stringify(st)));
@@ -112,7 +113,6 @@ const AppCore = {
             }
         }
     },
-
     getCurrentProfile() {
         return this.data.profiles.find(p => p.id === this.currentProfileId) || null;
     },
@@ -129,19 +129,32 @@ const AppCore = {
     },
 
     formatStudentName(fio) {
-        const parts = (fio || '').trim().split(/\s+/);
-        if (parts.length >= 2) {
-            return `${parts.at(0)} ${parts.at(1).at(0)}.`;
-        }
-        return fio || '';
+        const parts = (fio || '').trim().split(/\s+/).filter(Boolean);
+        if (parts.length === 0) return '';
+        if (parts.length === 1) return parts.at(0);
+
+        const s = this.getCurrentSettings();
+        const order = s.nameOrder || 'fam_short_name';
+        const len = Math.max(1, Math.min(10, Number(s.nameShortLen) || 1));
+
+        const fam = parts.at(0);
+        const name = parts.at(1);
+        const cutWord = (word) => (word.length <= len ? word : word.slice(0, len) + '.');
+
+        if (order === 'full') return parts.join(' ');
+        if (order === 'fam_name') return `${fam} ${name}`;
+        if (order === 'name_fam') return `${name} ${fam}`;
+        if (order === 'name_short_fam') return `${name} ${cutWord(fam)}`;
+        return `${fam} ${cutWord(name)}`;
     },
+
     renderProfiles() {
         const grid = document.getElementById('profiles-list');
         if (!grid) return;
         const sharedCount = this.getSharedClasses().length;
 
         if (this.data.profiles.length === 0) {
-            grid.innerHTML = '<div style="grid-column:1/-1; color:var(--muted); padding:16px;">Профилей пока нет. Создайте свой профиль ниже или подключите папку / Яндекс.Диск.</div>';
+            grid.innerHTML = '<div style="grid-column:1/-1; color:var(--muted); padding:16px;">Профилей пока нет. Создайте свой профиль ниже или подключите облако / папку на ПК.</div>';
             return;
         }
 
@@ -252,7 +265,6 @@ const AppCore = {
         this.triggerDataChange();
         this.renderDashboard();
     },
-
     renderDashboard() {
         const grid = document.getElementById('classes-grid');
         if (!grid) return;
@@ -304,6 +316,7 @@ const AppCore = {
             `;
         }).join('');
     },
+
     handleGlobalSearch(query) {
         const box = document.getElementById('global-search-results');
         if (!box) return;
@@ -374,7 +387,6 @@ const AppCore = {
         this.saveLocal();
         alert("Все подсказки снова включены!");
     },
-
     applySettings() {
         const s = this.getCurrentSettings();
         document.body.classList.remove('dark-theme', 'gray-theme', 'mint-theme', 'cream-theme', 'pink-theme');
@@ -448,6 +460,11 @@ const AppCore = {
         modal.onclick = (e) => { if (e.target === modal) modal.remove(); };
         document.body.appendChild(modal);
 
+        const lenOptions = [1, 2, 3, 4, 5, 6].map(n => {
+            const word = n === 1 ? 'буква' : (n <= 4 ? 'буквы' : 'букв');
+            return `<option value="${n}" ${(Number(s.nameShortLen) || 1) === n ? 'selected' : ''}>${n} ${word}</option>`;
+        }).join('');
+
         modal.innerHTML = `
             <div class="modal-content" style="width:520px; max-width:95vw; padding:18px;">
                 <div class="modal-header" style="margin-bottom:14px;">
@@ -457,14 +474,14 @@ const AppCore = {
                 <div style="display:flex; flex-direction:column; gap:12px; font-size:14px;">
                     <label><b>Тема оформления (только для вашего профиля):</b>
                         <select style="width:100%; margin-top:4px;" onchange="AppCore.updateSetting('theme', this.value)">
-                           <option value="light" ${s.theme === 'light' ? 'selected' : ''}>☀️ Светлая классическая</option>
-                           <option value="soft_gray" ${s.theme === 'soft_gray' ? 'selected' : ''}>🌫️ Спокойная серая</option>
-                           <option value="cream" ${s.theme === 'cream' ? 'selected' : ''}>📜 Мягкая пергаментная</option>
-                           <option value="pink" ${s.theme === 'pink' ? 'selected' : ''}>🌸 Нежно-розовая</option>
-                           <option value="mint" ${s.theme === 'mint' ? 'selected' : ''}>🌿 Мятная спокойная</option>
-                           <option value="gray" ${s.theme === 'gray' ? 'selected' : ''}>🌑 Графитовая тёмная (мягкая)</option>
-                           <option value="dark" ${s.theme === 'dark' ? 'selected' : ''}>🌙 Ночная глубокая тёмная</option>
-                              </select>
+                            <option value="light" ${s.theme === 'light' ? 'selected' : ''}>☀️ Светлая классическая</option>
+                            <option value="gray" ${s.theme === 'gray' ? 'selected' : ''}>🌫️ Спокойная серая</option>
+                            <option value="cream" ${s.theme === 'cream' ? 'selected' : ''}>📜 Мягкая пергаментная</option>
+                            <option value="pink" ${s.theme === 'pink' ? 'selected' : ''}>🌸 Нежно-розовая</option>
+                            <option value="mint" ${s.theme === 'mint' ? 'selected' : ''}>🌿 Мятная спокойная</option>
+                            <option value="soft_gray" ${s.theme === 'soft_gray' ? 'selected' : ''}>🌑 Графитовая тёмная (мягкая)</option>
+                            <option value="dark" ${s.theme === 'dark' ? 'selected' : ''}>🌙 Ночная глубокая тёмная</option>
+                        </select>
                     </label>
                     <label><b>Масштаб текста:</b>
                         <select style="width:100%; margin-top:4px;" onchange="AppCore.updateSetting('fontScale', Number(this.value))">
@@ -474,6 +491,24 @@ const AppCore = {
                             <option value="120" ${s.fontScale === 120 ? 'selected' : ''}>Крупный (120%)</option>
                         </select>
                     </label>
+                    <div style="background:var(--bg); border:1px solid var(--border); border-radius:8px; padding:10px;">
+                        <b style="display:block; margin-bottom:6px;">Отображение имён учеников в списках и схемах:</b>
+                        <div style="display:grid; grid-template-columns: 1fr 125px; gap:8px;">
+                            <select onchange="AppCore.updateSetting('nameOrder', this.value)">
+                                <option value="fam_short_name" ${(s.nameOrder || 'fam_short_name') === 'fam_short_name' ? 'selected' : ''}>Фамилия + сокр. Имя</option>
+                                <option value="name_short_fam" ${s.nameOrder === 'name_short_fam' ? 'selected' : ''}>Имя + сокр. Фамилия</option>
+                                <option value="fam_name" ${s.nameOrder === 'fam_name' ? 'selected' : ''}>Фамилия Имя (полностью)</option>
+                                <option value="name_fam" ${s.nameOrder === 'name_fam' ? 'selected' : ''}>Имя Фамилия (полностью)</option>
+                                <option value="full" ${s.nameOrder === 'full' ? 'selected' : ''}>ФИО полностью</option>
+                            </select>
+                            <select onchange="AppCore.updateSetting('nameShortLen', Number(this.value))" title="Количество букв при сокращении">
+                                ${lenOptions}
+                            </select>
+                        </div>
+                        <div id="name-format-preview" style="font-size:12px; color:var(--primary); margin-top:6px;">
+                            Пример: <b>${this.formatStudentName('Иванов Александр Сергеевич')}</b>
+                        </div>
+                    </div>
                     <label><b>Режим автосохранения:</b>
                         <select style="width:100%; margin-top:4px;" onchange="AppCore.updateSetting('autosaveMode', this.value)">
                             <option value="instant" ${s.autosaveMode === 'instant' ? 'selected' : ''}>⚡ Мгновенно при каждом изменении</option>
@@ -496,6 +531,16 @@ const AppCore = {
         s[key] = val;
         this.saveLocal();
         this.applySettings();
+
+        const prev = document.getElementById('name-format-preview');
+        if (prev) {
+            prev.innerHTML = `Пример: <b>${this.formatStudentName('Иванов Александр Сергеевич')}</b>`;
+        }
+
+        if ((key === 'nameOrder' || key === 'nameShortLen') && typeof AppClasses !== 'undefined' && AppClasses.currentClassId) {
+            const activeTab = document.querySelector('.class-tab-pane.active');
+            if (activeTab) AppClasses.switchTab(activeTab.id);
+        }
     }
 };
 
