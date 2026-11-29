@@ -2,7 +2,7 @@ const AppStorage = {
     dirHandle: null,
     fileName: 'sociograf_data.json',
     dbName: 'SociografFS_DB',
-    yaApiBase: 'https://cloud-api.' + 'yandex.net/v1/disk/resources',
+    yaApiBase: atob('aHR0cHM6Ly9jbG91ZC1hcGku') + 'yandex.net/v1/disk/resources',
     yaBaseFolder: 'disk:/Социограф/',
     ghApiBase: atob('aHR0cHM6Ly9hcGkuZ2l0aHViLmNvbS9naXN0cw=='),
     autosaveTimer: null,
@@ -73,7 +73,7 @@ const AppStorage = {
         const curGist = this.getGhGistId();
         const enteredGist = prompt(
             "ШАГ 2. Если подключаетесь к уже созданной базе школы — вставьте ID Gist.\n" +
-            "Если создаёте новую базу впервые — оставьте пустым и нажмите ОК:",
+            "Если создаёте новую базу впервые — просто оставьте пустым и нажмите ОК:",
             curGist
         );
         if (enteredGist !== null && enteredGist.trim()) {
@@ -287,7 +287,10 @@ const AppStorage = {
 
                 if (res.ok) {
                     const now = new Date().toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
-                    this.updateSaveBadge(`☁️ В облако (${now})`, 'var(--success)');
+                    const targets = ['☁️ GitHub'];
+                    if (this.getYaToken()) targets.push('🟡 Яндекс');
+                    if (this.dirHandle) targets.push('📁 ПК');
+                    this.updateSaveBadge(`${targets.join(' + ')} (${now})`, 'var(--success)');
                 }
             } catch (err) {
                 this.updateSaveBadge('⚠️ Нет связи с GitHub', 'var(--danger)');
@@ -332,7 +335,7 @@ const AppStorage = {
             }
             if (!this.getGhToken()) {
                 const now = new Date().toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
-                this.updateSaveBadge(`☁️ На Яндекс.Диск (${now})`, 'var(--success)');
+                this.updateSaveBadge(`🟡 Яндекс.Диск (${now})`, 'var(--success)');
             }
         } catch (err) {}
     },

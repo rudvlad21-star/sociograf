@@ -98,16 +98,17 @@ const AppCore = {
 
     triggerDataChange() {
         this.saveLocal();
+        const now = new Date().toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
         const prof = this.getCurrentProfile();
-        const mode = prof?.settings?.autosaveMode || '5';
-        if (mode === 'instant' && typeof AppStorage !== 'undefined') {
-            if (!AppStorage.isOfflineMode() && AppStorage.getYaToken()) {
-                AppStorage.syncSmartToYandex(prof);
-            } else if (AppStorage.dirHandle) {
-                AppStorage.saveToFolder();
-            } else {
-                const now = new Date().toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
-                AppStorage.updateSaveBadge(`💻 В память браузера (${now})`, 'var(--muted)');
+        const mode = prof?.settings?.autosaveMode || prof?.settings?.autosave || 'instant';
+
+        if (typeof AppStorage !== 'undefined') {
+            AppStorage.updateSaveBadge(`💾 В память браузера (${now})`, 'var(--muted)');
+            if (mode === 'instant') {
+                if (AppStorage.dirHandle) AppStorage.saveToFolder();
+                if (!AppStorage.isOfflineMode() && (AppStorage.getGhToken() || AppStorage.getYaToken())) {
+                    AppStorage.syncSmartToCloud(prof);
+                }
             }
         }
     },
