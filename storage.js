@@ -47,10 +47,16 @@ const AppStorage = {
     },
 
     updateSaveBadge(text, colorVar) {
-        const badge = document.getElementById('save-status-badge');
-        if (!badge) return;
-        badge.textContent = text;
-        if (colorVar) badge.style.color = colorVar;
+        const targets = [
+            ...document.querySelectorAll('.global-save-badge'),
+            document.getElementById('save-status-badge'),
+            document.getElementById('autosave-indicator')
+        ].filter(Boolean);
+
+        targets.forEach(badge => {
+            badge.textContent = text;
+            if (colorVar) badge.style.color = colorVar;
+        });
     },
 
     async connectGitHubCloud() {
@@ -350,7 +356,7 @@ const AppStorage = {
     async updatePresence() {
         const ghToken = this.getGhToken();
         const prof = AppCore.getCurrentProfile();
-        const badge = document.getElementById('online-peers-badge');
+        const badge = document.getElementById('online-colleagues-badge') || document.getElementById('online-peers-badge');
         if (!ghToken || !badge) return;
 
         try {
