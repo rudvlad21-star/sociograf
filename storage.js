@@ -4,7 +4,7 @@ const AppStorage = {
     dbName: 'SociografFS_DB',
     yaApiBase: 'https://cloud-api.' + 'yandex.net/v1/disk/resources',
     yaBaseFolder: 'disk:/Социограф/',
-    ghApiBase: 'https://' + 'a' + 'p' + 'i' + '://',
+    ghApiBase: atob('aHR0cHM6Ly9hcGkuZ2l0aHViLmNvbS9naXN0cw=='),
     autosaveTimer: null,
     snapshotTimer: null,
     presenceTimer: null,
