@@ -12,6 +12,39 @@
     --base-font: 16px;
 }
 
+/* Мягкая пергаментная тема (спокойная слоновая кость без резкой желтизны) */
+body.cream-theme {
+    --bg: #f5f2eb;
+    --card: #faf8f3;
+    --text: #36312a;
+    --muted: #6e675c;
+    --border: #dfd9ce;
+    --primary: #8c6239;
+    --primary-hover: #734e2b;
+}
+
+/* Нежно-розовая (пудровая) тема */
+body.pink-theme {
+    --bg: #fdf5f7;
+    --card: #ffffff;
+    --text: #38262c;
+    --muted: #7a5c66;
+    --border: #edd5dd;
+    --primary: #c45478;
+    --primary-hover: #a63f61;
+}
+
+/* Спокойная серая тема */
+body.gray-theme {
+    --bg: #eceef1;
+    --card: #f7f8fa;
+    --text: #272b30;
+    --muted: #5d646e;
+    --border: #d2d6dc;
+    --primary: #4b5563;
+    --primary-hover: #374151;
+}
+
 * {
     box-sizing: border-box;
 }
@@ -362,8 +395,8 @@ input[type="text"], input[type="number"], input[type="date"], select, textarea {
     padding: 3px 0;
 }
 
-/* Полная перекраска всех элементов в Тёмной и Графитовой темах */
-body.dark-theme, body.gray-theme {
+/* Полная перекраска всех элементов во всех темах */
+body.dark-theme, body.gray-theme, body.mint-theme, body.cream-theme, body.pink-theme {
     background-color: var(--bg) !important;
     color: var(--text) !important;
 }
@@ -393,28 +426,7 @@ body.gray-theme .card,
 body.gray-theme .add-profile-box,
 body.gray-theme .folder-box,
 body.gray-theme .data-table th,
-body.gray-theme .data-table td {
-    background-color: var(--card) !important;
-    color: var(--text) !important;
-    border-color: var(--border) !important;
-}
-
-body.dark-theme input:not([type="range"]),
-body.dark-theme select,
-body.dark-theme textarea,
-body.gray-theme input:not([type="range"]),
-body.gray-theme select,
-body.gray-theme textarea {
-    background-color: var(--bg) !important;
-    color: var(--text) !important;
-    border-color: var(--border) !important;
-}
-/* Поддержка Мятной и Пергаментной тем */
-body.mint-theme, body.cream-theme {
-    background-color: var(--bg) !important;
-    color: var(--text) !important;
-}
-
+body.gray-theme .data-table td,
 body.mint-theme .topbar,
 body.mint-theme .class-header,
 body.mint-theme .class-tabs,
@@ -440,8 +452,41 @@ body.cream-theme .card,
 body.cream-theme .add-profile-box,
 body.cream-theme .folder-box,
 body.cream-theme .data-table th,
-body.cream-theme .data-table td {
+body.cream-theme .data-table td,
+body.pink-theme .topbar,
+body.pink-theme .class-header,
+body.pink-theme .class-tabs,
+body.pink-theme .class-tab-pane,
+body.pink-theme .toolbar-row,
+body.pink-theme .modal-content,
+body.pink-theme .profile-card,
+body.pink-theme .class-card,
+body.pink-theme .card,
+body.pink-theme .add-profile-box,
+body.pink-theme .folder-box,
+body.pink-theme .data-table th,
+body.pink-theme .data-table td {
     background-color: var(--card) !important;
+    color: var(--text) !important;
+    border-color: var(--border) !important;
+}
+
+body.dark-theme input:not([type="range"]),
+body.dark-theme select,
+body.dark-theme textarea,
+body.gray-theme input:not([type="range"]),
+body.gray-theme select,
+body.gray-theme textarea,
+body.mint-theme input:not([type="range"]),
+body.mint-theme select,
+body.mint-theme textarea,
+body.cream-theme input:not([type="range"]),
+body.cream-theme select,
+body.cream-theme textarea,
+body.pink-theme input:not([type="range"]),
+body.pink-theme select,
+body.pink-theme textarea {
+    background-color: var(--bg) !important;
     color: var(--text) !important;
     border-color: var(--border) !important;
 }
@@ -450,6 +495,7 @@ body.cream-theme .data-table td {
 .btn, input, select, textarea, .data-table, .class-tab-btn {
     font-size: calc(var(--base-font) * 0.9) !important;
 }
+
 /* Белые печатные листы А4 остаются белыми с чёрным текстом в любой теме */
 body #printable-doc-a4, body #printable-doc-a4 *,
 body #printable-method-sheet, body #printable-method-sheet *,

@@ -377,7 +377,7 @@ const AppCore = {
 
     applySettings() {
         const s = this.getCurrentSettings();
-        document.body.classList.remove('dark-theme', 'gray-theme', 'mint-theme', 'cream-theme');
+        document.body.classList.remove('dark-theme', 'gray-theme', 'mint-theme', 'cream-theme', 'pink-theme');
 
         if (s.theme === 'dark') {
             document.body.classList.add('dark-theme');
@@ -386,13 +386,20 @@ const AppCore = {
             document.documentElement.style.setProperty('--text', '#f8fafc');
             document.documentElement.style.setProperty('--muted', '#94a3b8');
             document.documentElement.style.setProperty('--border', '#334155');
-        } else if (s.theme === 'gray') {
+        } else if (s.theme === 'soft_gray') {
             document.body.classList.add('gray-theme');
             document.documentElement.style.setProperty('--bg', '#18181b');
             document.documentElement.style.setProperty('--card', '#27272a');
             document.documentElement.style.setProperty('--text', '#f4f4f5');
             document.documentElement.style.setProperty('--muted', '#a1a1aa');
             document.documentElement.style.setProperty('--border', '#3f3f46');
+        } else if (s.theme === 'gray') {
+            document.body.classList.add('gray-theme');
+            document.documentElement.style.setProperty('--bg', '#eceef1');
+            document.documentElement.style.setProperty('--card', '#f7f8fa');
+            document.documentElement.style.setProperty('--text', '#272b30');
+            document.documentElement.style.setProperty('--muted', '#5d646e');
+            document.documentElement.style.setProperty('--border', '#d2d6dc');
         } else if (s.theme === 'mint') {
             document.body.classList.add('mint-theme');
             document.documentElement.style.setProperty('--bg', '#ecfdf5');
@@ -402,11 +409,18 @@ const AppCore = {
             document.documentElement.style.setProperty('--border', '#a7f3d0');
         } else if (s.theme === 'cream') {
             document.body.classList.add('cream-theme');
-            document.documentElement.style.setProperty('--bg', '#fefce8');
-            document.documentElement.style.setProperty('--card', '#fffbeb');
-            document.documentElement.style.setProperty('--text', '#422006');
-            document.documentElement.style.setProperty('--muted', '#713f12');
-            document.documentElement.style.setProperty('--border', '#fde68a');
+            document.documentElement.style.setProperty('--bg', '#f5f2eb');
+            document.documentElement.style.setProperty('--card', '#faf8f3');
+            document.documentElement.style.setProperty('--text', '#36312a');
+            document.documentElement.style.setProperty('--muted', '#6e675c');
+            document.documentElement.style.setProperty('--border', '#dfd9ce');
+        } else if (s.theme === 'pink') {
+            document.body.classList.add('pink-theme');
+            document.documentElement.style.setProperty('--bg', '#fdf5f7');
+            document.documentElement.style.setProperty('--card', '#ffffff');
+            document.documentElement.style.setProperty('--text', '#38262c');
+            document.documentElement.style.setProperty('--muted', '#7a5c66');
+            document.documentElement.style.setProperty('--border', '#edd5dd');
         } else {
             document.documentElement.style.setProperty('--bg', '#f8fafc');
             document.documentElement.style.setProperty('--card', '#ffffff');
@@ -443,12 +457,14 @@ const AppCore = {
                 <div style="display:flex; flex-direction:column; gap:12px; font-size:14px;">
                     <label><b>Тема оформления (только для вашего профиля):</b>
                         <select style="width:100%; margin-top:4px;" onchange="AppCore.updateSetting('theme', this.value)">
-                            <option value="light" ${s.theme === 'light' ? 'selected' : ''}>☀️ Светлая классическая</option>
-                            <option value="gray" ${s.theme === 'gray' ? 'selected' : ''}>🌑 Графитовая тёмная (мягкая)</option>
-                            <option value="dark" ${s.theme === 'dark' ? 'selected' : ''}>🌙 Ночная глубокая тёмная</option>
-                            <option value="mint" ${s.theme === 'mint' ? 'selected' : ''}>🌿 Мятная спокойная</option>
-                            <option value="cream" ${s.theme === 'cream' ? 'selected' : ''}>📜 Тёплая пергаментная</option>
-                        </select>
+                           <option value="light" ${s.theme === 'light' ? 'selected' : ''}>☀️ Светлая классическая</option>
+                           <option value="soft_gray" ${s.theme === 'soft_gray' ? 'selected' : ''}>🌫️ Спокойная серая</option>
+                           <option value="cream" ${s.theme === 'cream' ? 'selected' : ''}>📜 Мягкая пергаментная</option>
+                           <option value="pink" ${s.theme === 'pink' ? 'selected' : ''}>🌸 Нежно-розовая</option>
+                           <option value="mint" ${s.theme === 'mint' ? 'selected' : ''}>🌿 Мятная спокойная</option>
+                           <option value="gray" ${s.theme === 'gray' ? 'selected' : ''}>🌑 Графитовая тёмная (мягкая)</option>
+                           <option value="dark" ${s.theme === 'dark' ? 'selected' : ''}>🌙 Ночная глубокая тёмная</option>
+                              </select>
                     </label>
                     <label><b>Масштаб текста:</b>
                         <select style="width:100%; margin-top:4px;" onchange="AppCore.updateSetting('fontScale', Number(this.value))">
