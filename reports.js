@@ -72,19 +72,21 @@ const AppReports = {
             };
         }
 
-        const ans = rawRes.answers || {};
+        const ans = rawRes.answers || rawRes;
         const qs = m.questions || [];
         const opts = m.options || [];
         const maxOptScore = opts.length > 0 ? Math.max(...opts.map(o => Number(o.score) || 0)) : 1;
         const minOptScore = opts.length > 0 ? Math.min(...opts.map(o => Number(o.score) || 0)) : 0;
 
         let total = 0;
+        let answeredCount = 0;
         const itemScores = {};
 
         qs.forEach((q, idx) => {
             const qNum = idx + 1;
             const chosenIdx = ans[idx];
-            if (chosenIdx === undefined) return;
+            if (chosenIdx === undefined || chosenIdx === null) return;
+            answeredCount++;
             let val = 0;
             if (typeof q === 'object' && Array.isArray(q.opts)) {
                 val = Number(q.opts.at(chosenIdx)?.s) || 0;
@@ -97,6 +99,8 @@ const AppReports = {
             itemScores[qNum] = val;
             total += val;
         });
+
+        if (answeredCount === 0) return null;
 
         let subscalesText = '';
         if (Array.isArray(m.subscales) && m.subscales.length > 0) {
@@ -139,13 +143,13 @@ const AppReports = {
             subscalesText
         };
     },
-
     renderReportBody(cls, students) {
         if (this.reportMode === 'constructor') return this.renderConstructorDocument(cls);
         if (this.reportMode === 'student') return this.renderStudentCardReport(cls, students);
         if (this.reportMode === 'school') return this.renderSchoolSummaryReport();
         return this.renderClassSummaryReport(cls, students);
     },
+
     getTargetClassesForBuilder(currentCls) {
         const allClasses = [...AppCore.getSharedClasses()].sort((a, b) =>
             String(a.name).localeCompare(String(b.name), 'ru', { numeric: true })
