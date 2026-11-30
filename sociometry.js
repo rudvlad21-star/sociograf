@@ -628,24 +628,31 @@ const AppSociometry = {
         `;
 
         if (asWord) {
-            const fullDoc = `
-                <html xmlns:o='urn:schemas-microsoft-com:office:office' xmlns:w='urn:schemas-microsoft-com:office:word' xmlns='http://w3.org'>
-                <head><meta charset='utf-8'><title>Социометрия ${cls.name}</title>
-                <style>
-                    @page { size: A4 portrait; margin: 10mm; }
-                    body { font-family: 'Times New Roman', serif; font-size: 11pt; color: #000; }
-                    table { width: 100%; border-collapse: collapse; table-layout: fixed; word-wrap: break-word; }
-                </style></head>
-                <body>${reportHtml}</body></html>`;
-            const blob = new Blob(['\ufeff', fullDoc], { type: 'application/msword;charset=utf-8' });
+            const fullDoc = `<!DOCTYPE html>
+<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word" xmlns="http://w3.org">
+<head>
+<meta charset="utf-8">
+<title>Социометрия ${cls.name}</title>
+<style>
+    @page { size: A4 portrait; margin: 10mm; }
+    body { font-family: 'Times New Roman', Times, serif; font-size: 11pt; color: #000000; }
+    table { width: 100%; border-collapse: collapse; table-layout: fixed; word-wrap: break-word; }
+    th, td { border: 1px solid #000000; padding: 4pt; }
+</style>
+</head>
+<body>${reportHtml}</body>
+</html>`;
+            const blob = new Blob(['\ufeff', fullDoc], { type: 'text/html;charset=utf-8' });
             const url = URL.createObjectURL(blob);
             const a = document.createElement('a');
             a.href = url;
             a.download = `Социометрия_${cls.name}_${new Date().toISOString().slice(0, 10)}.doc`;
             document.body.appendChild(a);
             a.click();
-            a.remove();
-            URL.revokeObjectURL(url);
+            setTimeout(() => {
+                a.remove();
+                URL.revokeObjectURL(url);
+            }, 2000);
         } else {
             const win = window.open('', '_blank');
             win.document.write(`

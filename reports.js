@@ -571,25 +571,25 @@ const AppReports = {
         clone.querySelectorAll('.no-print').forEach(el => el.remove());
 
         const cls = AppClasses.getCurrentClass();
-        const html = `
-            <html xmlns:o='urn:schemas-microsoft-com:office:office' xmlns:w='urn:schemas-microsoft-com:office:word' xmlns='http://w3.org'>
-            <head><meta charset='utf-8'><title>Справка</title>
-            <style>
-                body { font-family: 'Times New Roman', serif; font-size: 13pt; line-height: 1.4; color: #000; }
-                table { border-collapse: collapse; width: 100%; margin: 10px 0; }
-                th, td { border: 1px solid #000; padding: 5px 8px; text-align: left; }
-                th { background-color: #f1f5f9; }
-            </style></head>
-            <body>${clone.innerHTML}</body></html>`;
-        const blob = new Blob(['\ufeff', html], { type: 'application/msword;charset=utf-8' });
+        const html = `<!DOCTYPE html>
+<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word" xmlns="http://w3.org">
+<head><meta charset="utf-8"><title>Справка</title>
+<style>
+    @page { size: A4 portrait; margin: 15mm; }
+    body { font-family: 'Times New Roman', Times, serif; font-size: 13pt; line-height: 1.4; color: #000; }
+    table { border-collapse: collapse; width: 100%; margin: 10pt 0; table-layout: fixed; word-wrap: break-word; }
+    th, td { border: 1px solid #000; padding: 4pt 6pt; text-align: left; font-size: 11pt; }
+    th { background-color: #f1f5f9; }
+</style></head>
+<body>${clone.innerHTML}</body></html>`;
+        const blob = new Blob(['\ufeff', html], { type: 'text/html;charset=utf-8' });
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
         a.href = url;
         a.download = `Справка_${cls?.name || 'школа'}_${new Date().toISOString().slice(0, 10)}.doc`;
         document.body.appendChild(a);
         a.click();
-        a.remove();
-        URL.revokeObjectURL(url);
+        setTimeout(() => { a.remove(); URL.revokeObjectURL(url); }, 2000);
     },
 
     exportClassToExcel() {
