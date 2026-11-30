@@ -567,23 +567,28 @@ const AppReports = {
     exportCurrentToWord() {
         const bodyEl = document.getElementById('report-document-body');
         if (!bodyEl) return;
+        const clone = bodyEl.cloneNode(true);
+        clone.querySelectorAll('.no-print').forEach(el => el.remove());
+
         const cls = AppClasses.getCurrentClass();
         const html = `
             <html xmlns:o='urn:schemas-microsoft-com:office:office' xmlns:w='urn:schemas-microsoft-com:office:word' xmlns='http://w3.org'>
-            <head><meta charset='utf-8'><title>Отчёт</title>
+            <head><meta charset='utf-8'><title>Справка</title>
             <style>
-                body { font-family: 'Times New Roman', serif; font-size: 14pt; line-height: 1.4; }
+                body { font-family: 'Times New Roman', serif; font-size: 13pt; line-height: 1.4; color: #000; }
                 table { border-collapse: collapse; width: 100%; margin: 10px 0; }
-                th, td { border: 1px solid #000; padding: 5px 8px; }
-                .no-print { display: none; }
+                th, td { border: 1px solid #000; padding: 5px 8px; text-align: left; }
+                th { background-color: #f1f5f9; }
             </style></head>
-            <body>${bodyEl.innerHTML}</body></html>`;
-        const blob = new Blob(['\ufeff', html], { type: 'application/msword' });
+            <body>${clone.innerHTML}</body></html>`;
+        const blob = new Blob(['\ufeff', html], { type: 'application/msword;charset=utf-8' });
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
         a.href = url;
         a.download = `Справка_${cls?.name || 'школа'}_${new Date().toISOString().slice(0, 10)}.doc`;
+        document.body.appendChild(a);
         a.click();
+        a.remove();
         URL.revokeObjectURL(url);
     },
 
@@ -613,3 +618,6 @@ const AppReports = {
         XLSX.writeFile(wb, `Диагностика_${cls.name}_${new Date().toISOString().slice(0, 10)}.xlsx`);
     }
 };
+
+
+

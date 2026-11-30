@@ -150,6 +150,8 @@ const AppSociometry = {
                     <button class="btn btn-outline" onclick="AppSociometry.importFromExcelFolder(false)">📂 Импорт Excel</button>
                     <button class="btn btn-outline" onclick="AppSociometry.importFromExcelFolder(true)" title="Загрузить старые Excel-таблицы социометрий за прошлые учебные годы в архив детей">📚 Архив (прошлые годы)</button>
                     <button class="btn btn-primary" onclick="if(typeof AppSociogram!=='undefined') AppSociogram.open()">🎯 Социограмма</button>
+                    <button class="btn btn-outline" onclick="AppSociometry.printMatrixReport(false)">🖨️ Печать сводки</button>
+                    <button class="btn btn-success" onclick="AppSociometry.printMatrixReport(true)">📄 В Word</button>
                 </div>
             </div>
 
@@ -163,7 +165,6 @@ const AppSociometry = {
         this.viewMode = m;
         this.render();
     },
-
     renderInputMode(cls, cfg, students) {
         const activeSt = students.find(s => s.id === this.activeStudentId) || students.at(0);
         const stData = cfg.choices[activeSt.id] || { reasons: {}, none: {}, statusTag: '' };
@@ -187,6 +188,7 @@ const AppSociometry = {
                     }).join('')}
                 </div>
             </div>
+
             <div class="card" style="padding:14px; cursor:default;">
                 <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:12px; border-bottom:1px solid var(--border); padding-bottom:8px;">
                     <div>
@@ -352,6 +354,7 @@ const AppSociometry = {
                 </div>
             </div>`;
     },
+
     selectStudent(stId) { this.activeStudentId = stId; this.render(); },
 
     setStudentTag(stId, tag) {
@@ -399,7 +402,6 @@ const AppSociometry = {
         AppCore.triggerDataChange();
         this.render();
     },
-
     setReasonText(fromId, targetId, val) {
         const cls = AppClasses.getCurrentClass();
         const cfg = this.ensureConfig(cls);
@@ -474,8 +476,8 @@ const AppSociometry = {
     },
 
     async importFromExcelFolder(forceArchive = false) {
-        const prof = AppCore.getCurrentProfile();
-        if (!prof || !('showDirectoryPicker' in window)) return alert("Выберите папку с Excel-таблицами социометрий (поддерживается в Chrome/Edge).");
+        const sharedClasses = AppCore.getSharedClasses();
+        if (!('showDirectoryPicker' in window)) return alert("Выберите папку с Excel-таблицами социометрий (поддерживается в Chrome/Edge).");
         try {
             const dirHandle = await window.showDirectoryPicker({ mode: 'read' });
             let importedFiles = 0;
@@ -504,10 +506,10 @@ const AppSociometry = {
                     schoolYear = '2024/2025';
                 }
 
-                let cls = (prof.classes || []).find(c => c.name.replace(/\s+/g, '').toUpperCase() === clsName);
+                let cls = sharedClasses.find(c => c.name.replace(/\s+/g, '').toUpperCase() === clsName);
                 if (!cls) {
                     cls = { id: 'cls_' + Date.now() + '_' + Math.random().toString(36).slice(2, 5), name: clsName, students: [], selectedMethods: [], assignedMethods: [], methodResults: {} };
-                    prof.classes.push(cls);
+                    sharedClasses.push(cls);
                 }
                 const cfg = this.ensureConfig(cls);
                 if (!cfg.manualCounts) cfg.manualCounts = {};
@@ -554,5 +556,111 @@ const AppSociometry = {
         } catch (e) {
             if (e.name !== 'AbortError') alert("Ошибка импорта социометрии: " + e.message);
         }
+    },
+    printMatrixReport(asWord = false) {
+        const cls = AppClasses.getCurrentClass();
+        if (!cls) return;
+        const cfg = this.ensureConfig(cls);
+        const students = (cls.students || []).filter(s => s.status === 'active');
+        const stats = this.calculateStats(cls);
+        const list = students.map(s => stats[s.id]);
+
+        const roleLeaders = cfg.questions.filter(q => q.type !== 'neg').map(q => {
+            let maxVal = 0;
+            list.forEach(item => { if ((item.byRole[q.id] || 0) > maxVal) maxVal = item.byRole[q.id]; });
+            const names = maxVal >= cfg.thresholds.leaderMin
+                ? list.filter(item => (item.byRole[q.id] || 0) === maxVal).map(item => `${AppCore.formatStudentName(item.student.fio)} (${maxVal})`)
+                : [];
+            return { role: q.roleName, names };
+        });
+
+        let overallMax = 0;
+        list.forEach(item => { if (item.posTotal > overallMax) overallMax = item.posTotal; });
+        const classLeaders = overallMax >= cfg.thresholds.leaderMin
+            ? list.filter(item => item.posTotal === overallMax).map(item => `${AppCore.formatStudentName(item.student.fio)} (${overallMax} б. суммарно, макс: ${item.maxPosRole.name})`)
+            : [];
+
+        const profName = AppCore.getCurrentProfile()?.name || 'Педагог-психолог';
+        const today = new Date().toLocaleDateString('ru-RU');
+
+        const reportHtml = `
+            <h2 style="text-align:center; margin:0 0 4px 0; font-size:14pt;">Сводная ведомость социометрического исследования (${cls.name} класс)</h2>
+            <p style="text-align:center; margin:0 0 10px 0; font-size:10.5pt;">Дата: ${today} г. | Обследовано обучающихся: ${students.length} чел.</p>
+            <p style="border:1px solid #000; padding:6px 10px; background:#f8fafc; font-size:10.5pt; margin:0 0 8px 0;">
+                <b>Общий лидер класса:</b> ${classLeaders.length > 0 ? classLeaders.join(', ') : 'Не выявлен'}
+            </p>
+            <p style="margin:0 0 4px 0; font-size:10.5pt;"><b>Лидеры по критериям (от ${cfg.thresholds.leaderMin} выборов):</b></p>
+            <table border="1" cellspacing="0" cellpadding="4" style="width:100%; border-collapse:collapse; margin-bottom:10px; font-size:10pt; table-layout:fixed; word-wrap:break-word;">
+                <tr>
+                    ${roleLeaders.map(rl => `<th style="background:#f1f5f9;">${rl.role} лидер</th>`).join('')}
+                </tr>
+                <tr>
+                    ${roleLeaders.map(rl => `<td align="center"><b>${rl.names.length > 0 ? rl.names.join(', ') : 'Не выявлен'}</b></td>`).join('')}
+                </tr>
+            </table>
+            <table border="1" cellspacing="0" cellpadding="3" style="width:100%; border-collapse:collapse; font-size:9.5pt; table-layout:fixed; word-wrap:break-word;">
+                <thead>
+                    <tr style="background:#f1f5f9;">
+                        <th style="width:26px; text-align:center;">№</th>
+                        <th style="width:24%;">Ф.И. ученика</th>
+                        ${cfg.questions.map(q => `<th style="text-align:center;">${q.roleName}</th>`).join('')}
+                        <th style="width:17%; text-align:center;">Статус</th>
+                        <th style="width:23%;">Примечание / Причины</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    ${list.map((item, idx) => {
+                        const noteParts = [];
+                        if (item.statusTag) noteParts.push(item.statusTag);
+                        if (item.reasonsList.length > 0) noteParts.push(item.reasonsList.join('; '));
+                        return `
+                            <tr>
+                                <td align="center">${idx + 1}</td>
+                                <td><b>${item.student.fio}</b></td>
+                                ${cfg.questions.map(q => `<td align="center">${item.byRole[q.id] || ''}</td>`).join('')}
+                                <td align="center"><b>${item.statusLabel}</b></td>
+                                <td style="font-size:8.5pt;">${noteParts.join(' | ') || '—'}</td>
+                            </tr>`;
+                    }).join('')}
+                </tbody>
+            </table>
+            <p style="margin-top:16px; font-size:11pt;">Педагог-психолог: _____________________ / ${profName} /</p>
+        `;
+
+        if (asWord) {
+            const fullDoc = `
+                <html xmlns:o='urn:schemas-microsoft-com:office:office' xmlns:w='urn:schemas-microsoft-com:office:word' xmlns='http://w3.org'>
+                <head><meta charset='utf-8'><title>Социометрия ${cls.name}</title>
+                <style>
+                    @page { size: A4 portrait; margin: 10mm; }
+                    body { font-family: 'Times New Roman', serif; font-size: 11pt; color: #000; }
+                    table { width: 100%; border-collapse: collapse; table-layout: fixed; word-wrap: break-word; }
+                </style></head>
+                <body>${reportHtml}</body></html>`;
+            const blob = new Blob(['\ufeff', fullDoc], { type: 'application/msword;charset=utf-8' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = `Социометрия_${cls.name}_${new Date().toISOString().slice(0, 10)}.doc`;
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+            URL.revokeObjectURL(url);
+        } else {
+            const win = window.open('', '_blank');
+            win.document.write(`
+                <!DOCTYPE html><html lang="ru"><head><meta charset="UTF-8"><title>Социометрия ${cls.name}</title>
+                <style>
+                    @page { size: A4 portrait; margin: 10mm; }
+                    body { font-family: 'Times New Roman', serif; color: #000; margin: 0; }
+                    table { width: 100%; border-collapse: collapse; table-layout: fixed; word-wrap: break-word; }
+                </style></head>
+                <body>${reportHtml}</body></html>`);
+            win.document.close();
+            setTimeout(() => { win.focus(); win.print(); }, 300);
+        }
     }
 };
+
+
+
