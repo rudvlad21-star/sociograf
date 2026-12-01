@@ -17,6 +17,7 @@ const AppSociogram = {
         showOneWay: false,
         showNegative: false,
         curvedEdges: true,
+        targetLayout: 'gender', // 'gender' | 'all' | 'boys' | 'girls'
         zoom: 1
     },
 
@@ -33,6 +34,13 @@ const AppSociogram = {
         if (modal) modal.remove();
     },
 
+    getVisibleStudents(students) {
+        const lay = this.styleConfig.targetLayout;
+        if (lay === 'boys') return students.filter(s => s.gender !== 'Ж');
+        if (lay === 'girls') return students.filter(s => s.gender === 'Ж');
+        return students;
+    },
+
     getZoneKeyForStatus(label) {
         if (!label) return 'out';
         if (label.startsWith('Лидер')) return 'leader';
@@ -46,6 +54,7 @@ const AppSociogram = {
         if (!cfg.positions) cfg.positions = {};
         const pos = cfg.positions;
         const cx = 440, cy = 320;
+        const lay = this.styleConfig.targetLayout;
 
         const zoneRadii = {
             leader: 58,
@@ -69,28 +78,39 @@ const AppSociogram = {
 
         Object.entries(buckets).forEach(([zKey, halves]) => {
             const r = zoneRadii[zKey];
-            // Левая полусфера (от 105° до 255°) — мальчики
-            halves.M.forEach((st, idx) => {
-                if (!pos[st.id] || forceReset) {
-                    const frac = (idx + 1) / (halves.M.length + 1);
-                    const angle = (Math.PI * 0.58) + frac * (Math.PI * 0.84);
-                    pos[st.id] = {
-                        x: Math.round(cx + r * Math.cos(angle)),
-                        y: Math.round(cy + r * Math.sin(angle))
-                    };
-                }
-            });
-            // Правая полусфера (от -75° до +75°) — девочки
-            halves.F.forEach((st, idx) => {
-                if (!pos[st.id] || forceReset) {
-                    const frac = (idx + 1) / (halves.F.length + 1);
-                    const angle = (-Math.PI * 0.42) + frac * (Math.PI * 0.84);
-                    pos[st.id] = {
-                        x: Math.round(cx + r * Math.cos(angle)),
-                        y: Math.round(cy + r * Math.sin(angle))
-                    };
-                }
-            });
+            if (lay === 'all' || lay === 'boys' || lay === 'girls') {
+                const listInZone = lay === 'boys' ? halves.M : (lay === 'girls' ? halves.F : [...halves.M, ...halves.F]);
+                listInZone.forEach((st, idx) => {
+                    if (!pos[st.id] || forceReset) {
+                        const angle = (2 * Math.PI * idx) / (listInZone.length || 1) - Math.PI / 2;
+                        pos[st.id] = {
+                            x: Math.round(cx + r * Math.cos(angle)),
+                            y: Math.round(cy + r * Math.sin(angle))
+                        };
+                    }
+                });
+            } else {
+                halves.M.forEach((st, idx) => {
+                    if (!pos[st.id] || forceReset) {
+                        const frac = (idx + 1) / (halves.M.length + 1);
+                        const angle = (Math.PI * 0.58) + frac * (Math.PI * 0.84);
+                        pos[st.id] = {
+                            x: Math.round(cx + r * Math.cos(angle)),
+                            y: Math.round(cy + r * Math.sin(angle))
+                        };
+                    }
+                });
+                halves.F.forEach((st, idx) => {
+                    if (!pos[st.id] || forceReset) {
+                        const frac = (idx + 1) / (halves.F.length + 1);
+                        const angle = (-Math.PI * 0.42) + frac * (Math.PI * 0.84);
+                        pos[st.id] = {
+                            x: Math.round(cx + r * Math.cos(angle)),
+                            y: Math.round(cy + r * Math.sin(angle))
+                        };
+                    }
+                });
+            }
         });
 
         return pos;
@@ -99,9 +119,10 @@ const AppSociogram = {
         const cls = AppClasses.getCurrentClass();
         if (!cls) return;
         const soc = AppSociometry.ensureConfig(cls);
-        const students = (cls.students || []).filter(s => s.status === 'active');
+        const allStudents = (cls.students || []).filter(s => s.status === 'active');
+        const visibleStudents = this.getVisibleStudents(allStudents);
         const stats = AppSociometry.calculateStats(cls);
-        const pos = this.computePositions(cls, students, stats, false);
+        const pos = this.computePositions(cls, allStudents, stats, false);
         const cfg = this.styleConfig;
 
         let modal = document.getElementById('modal-sociogram');
@@ -112,7 +133,7 @@ const AppSociogram = {
             document.body.appendChild(modal);
         }
 
-        const selSt = this.selectedNodeId ? students.find(s => s.id === this.selectedNodeId) : null;
+        const selSt = this.selectedNodeId ? allStudents.find(s => s.id === this.selectedNodeId) : null;
         const selStat = selSt ? stats[selSt.id] : null;
 
         modal.innerHTML = `
@@ -120,7 +141,7 @@ const AppSociogram = {
                 <div class="modal-header" style="margin-bottom:10px;">
                     <h3>🎯 Ч/Б Социограмма: ${cls.name}</h3>
                     <div style="display:flex; gap:7px; flex-wrap:wrap;">
-                        <button class="btn btn-outline" onclick="AppSociogram.setMode('target')" style="${this.mode === 'target' ? 'border-color:var(--primary); font-weight:700;' : ''}">🎯 Мишень (М / Ж)</button>
+                        <button class="btn btn-outline" onclick="AppSociogram.setMode('target')" style="${this.mode === 'target' ? 'border-color:var(--primary); font-weight:700;' : ''}">🎯 Мишень</button>
                         <button class="btn btn-outline" onclick="AppSociogram.setMode('graph')" style="${this.mode === 'graph' ? 'border-color:var(--primary); font-weight:700;' : ''}">🕸️ Свободный граф</button>
                         <button class="btn btn-outline" onclick="AppSociogram.autoSpread()">✨ Развести фигуры</button>
                         <button class="btn btn-outline" onclick="AppSociogram.resetLayout()">↺ Сбросить раскладку</button>
@@ -130,8 +151,17 @@ const AppSociogram = {
                     </div>
                 </div>
 
-                <div style="display:grid; grid-template-columns: 280px 1fr; gap:14px; flex:1; overflow:hidden;">
+                <div style="display:grid; grid-template-columns: 285px 1fr; gap:14px; flex:1; overflow:hidden;">
                     <div style="background:var(--bg); padding:12px; border-radius:8px; overflow-y:auto; font-size:13px; display:flex; flex-direction:column; gap:9px;">
+                        <label><b>Состав и раскладка схемы:</b>
+                            <select style="width:100%; margin-top:3px;" onchange="AppSociogram.setTargetLayout(this.value)">
+                                <option value="gender" ${cfg.targetLayout === 'gender' ? 'selected' : ''}>Мальчики (слева) / Девочки (справа)</option>
+                                <option value="all" ${cfg.targetLayout === 'all' ? 'selected' : ''}>Общий класс (по кругу 360°)</option>
+                                <option value="boys" ${cfg.targetLayout === 'boys' ? 'selected' : ''}>Только мальчики (по кругу)</option>
+                                <option value="girls" ${cfg.targetLayout === 'girls' ? 'selected' : ''}>Только девочки (по кругу)</option>
+                            </select>
+                        </label>
+
                         <label><b>Критерий на схеме:</b>
                             <select style="width:100%; margin-top:3px;" onchange="AppSociogram.questionFilter = this.value; AppSociogram.updateCfg('questionFilter', this.value);">
                                 <option value="all_pos" ${this.questionFilter === 'all_pos' ? 'selected' : ''}>Все положительные (+)</option>
@@ -195,7 +225,7 @@ const AppSociogram = {
                         ` : ''}
 
                         <div id="soc-canvas-wrap" style="flex:1; background:#ffffff; border:1px solid var(--border); border-radius:8px; overflow:auto; display:flex; align-items:center; justify-content:center;">
-                            ${this.buildSVG(soc, students, stats, pos)}
+                            ${this.buildSVG(soc, allStudents, visibleStudents, stats, pos)}
                         </div>
                     </div>
                 </div>
@@ -203,11 +233,16 @@ const AppSociogram = {
         `;
         this.bindDragEvents(cls);
     },
-    buildSVG(soc, students, stats, pos) {
+    buildSVG(soc, allStudents, visibleStudents, stats, pos) {
         const cfg = this.styleConfig;
         const w = 880, h = 680;
         const cx = 440, cy = 320;
         const selId = this.selectedNodeId;
+        const lay = cfg.targetLayout;
+
+        const indexMap = new Map();
+        allStudents.forEach((s, i) => indexMap.set(s.id, i + 1));
+        const visibleSet = new Set(visibleStudents.map(s => s.id));
 
         let svg = `<svg id="sociogram-svg" xmlns="http://w3.org" width="${Math.round(w * cfg.zoom)}" height="${Math.round(h * cfg.zoom)}" viewBox="0 0 ${w} ${h}" style="background:#ffffff; user-select:none;">`;
 
@@ -229,9 +264,15 @@ const AppSociogram = {
         `;
 
         if (this.mode === 'target') {
-            svg += `<line x1="${cx}" y1="24" x2="${cx}" y2="${cy * 2 - 20}" stroke="#bbbbbb" stroke-width="1" stroke-dasharray="3,4"/>`;
-            svg += `<text x="150" y="34" text-anchor="middle" font-size="12" font-weight="bold" fill="#333333" font-family="sans-serif">МАЛЬЧИКИ (левая полусфера)</text>`;
-            svg += `<text x="${w - 150}" y="34" text-anchor="middle" font-size="12" font-weight="bold" fill="#333333" font-family="sans-serif">ДЕВОЧКИ (правая полусфера)</text>`;
+            if (lay === 'gender') {
+                svg += `<line x1="${cx}" y1="24" x2="${cx}" y2="${cy * 2 - 20}" stroke="#bbbbbb" stroke-width="1" stroke-dasharray="3,4"/>`;
+                svg += `<text x="150" y="34" text-anchor="middle" font-size="12" font-weight="bold" fill="#333333" font-family="sans-serif">МАЛЬЧИКИ (левая полусфера)</text>`;
+                svg += `<text x="${w - 150}" y="34" text-anchor="middle" font-size="12" font-weight="bold" fill="#333333" font-family="sans-serif">ДЕВОЧКИ (правая полусфера)</text>`;
+            } else if (lay === 'boys') {
+                svg += `<text x="${cx}" y="22" text-anchor="middle" font-size="12" font-weight="bold" fill="#333333" font-family="sans-serif">ПОДГРУППА МАЛЬЧИКОВ</text>`;
+            } else if (lay === 'girls') {
+                svg += `<text x="${cx}" y="22" text-anchor="middle" font-size="12" font-weight="bold" fill="#333333" font-family="sans-serif">ПОДГРУППА ДЕВОЧЕК</text>`;
+            }
 
             const rings = [
                 { r: 92, label: 'Лидеры' },
@@ -253,11 +294,11 @@ const AppSociogram = {
             : soc.questions.filter(q => q.id === this.questionFilter);
 
         const edges = new Map();
-        students.forEach(s1 => {
+        visibleStudents.forEach(s1 => {
             const cData = soc.choices[s1.id] || {};
             activeQs.forEach(q => {
                 (cData[q.id] || []).forEach(targetId => {
-                    if (!pos[targetId]) return;
+                    if (!visibleSet.has(targetId) || !pos[targetId]) return;
                     const key = `${s1.id}->${targetId}`;
                     edges.set(key, q.type);
                 });
@@ -265,7 +306,7 @@ const AppSociogram = {
         });
 
         const connectedToSelected = new Set();
-        if (selId) {
+        if (selId && visibleSet.has(selId)) {
             connectedToSelected.add(selId);
             edges.forEach((_, key) => {
                 const [fId, tId] = key.split('->');
@@ -309,45 +350,46 @@ const AppSociogram = {
             const p1 = pos[fromId], p2 = pos[toId];
             if (!p1 || !p2) return;
 
-            const isRelatedToSel = !selId || fromId === selId || toId === selId;
+            const isRelatedToSel = !selId || !visibleSet.has(selId) || fromId === selId || toId === selId;
             const isMutual = edges.has(revKey) && edges.get(revKey) === type;
 
             if (type === 'neg') {
-                if (!cfg.showNegative && !(selId && isRelatedToSel)) return;
+                if (!cfg.showNegative && !(selId && visibleSet.has(selId) && isRelatedToSel)) return;
                 const dPath = makeEdgeGeometry(p1, p2, 1);
                 const op = isRelatedToSel ? '0.9' : '0.1';
                 svg += `<path d="${dPath}" fill="none" stroke="#000000" stroke-width="${cfg.strokeWidth}" stroke-dasharray="5,4" opacity="${op}" marker-end="url(#arrow-one)"/>`;
             } else if (isMutual) {
-                if (!cfg.showMutual && !(selId && isRelatedToSel)) return;
+                if (!cfg.showMutual && !(selId && visibleSet.has(selId) && isRelatedToSel)) return;
                 const pairId = [fromId, toId].sort().join('--');
                 if (drawnMutual.has(pairId)) return;
                 drawnMutual.add(pairId);
                 const dPath = makeEdgeGeometry(p1, p2, 1);
                 const op = isRelatedToSel ? '1' : '0.12';
-                const sw = selId && isRelatedToSel ? cfg.strokeWidth * 2.4 : cfg.strokeWidth * 2;
+                const sw = selId && visibleSet.has(selId) && isRelatedToSel ? cfg.strokeWidth * 2.4 : cfg.strokeWidth * 2;
                 svg += `<path d="${dPath}" fill="none" stroke="#000000" stroke-width="${sw}" opacity="${op}" marker-start="url(#arrow-mut-start)" marker-end="url(#arrow-mut)"/>`;
             } else {
-                if (!cfg.showOneWay && !(selId && isRelatedToSel)) return;
+                if (!cfg.showOneWay && !(selId && visibleSet.has(selId) && isRelatedToSel)) return;
                 const dPath = makeEdgeGeometry(p1, p2, 1);
-                const op = selId ? (isRelatedToSel ? '0.95' : '0.07') : '0.65';
-                const sw = selId && isRelatedToSel ? cfg.strokeWidth * 1.35 : cfg.strokeWidth * 0.9;
-                const marker = selId && isRelatedToSel ? 'url(#arrow-sel)' : 'url(#arrow-one)';
+                const op = (selId && visibleSet.has(selId)) ? (isRelatedToSel ? '0.95' : '0.07') : '0.65';
+                const sw = (selId && visibleSet.has(selId) && isRelatedToSel) ? cfg.strokeWidth * 1.35 : cfg.strokeWidth * 0.9;
+                const marker = (selId && visibleSet.has(selId) && isRelatedToSel) ? 'url(#arrow-sel)' : 'url(#arrow-one)';
                 svg += `<path d="${dPath}" fill="none" stroke="#333333" stroke-width="${sw}" opacity="${op}" marker-end="${marker}"/>`;
             }
         });
 
-        students.forEach((st, idx) => {
+        visibleStudents.forEach((st) => {
             const p = pos[st.id];
             if (!p) return;
+            const listNum = indexMap.get(st.id) || '';
             const r = cfg.nodeRadius;
             const shape = st.gender === 'М' ? cfg.boyShape : cfg.girlShape;
             const stStatus = stats[st.id]?.statusLabel || '';
             const isLeader = stStatus.startsWith('Лидер');
             const isSelected = st.id === selId;
-            const isDimmed = selId && !connectedToSelected.has(st.id);
+            const isDimmed = selId && visibleSet.has(selId) && !connectedToSelected.has(st.id);
             const nodeOpacity = isDimmed ? '0.28' : '1';
             const strokeW = isSelected ? 3.5 : (isLeader ? 2.6 : 1.5);
-            const label = cfg.labelType === 'number' ? (idx + 1) : AppCore.formatStudentName(st.fio).split(' ').at(0);
+            const label = cfg.labelType === 'number' ? listNum : AppCore.formatStudentName(st.fio).split(' ').at(0);
 
             svg += `<g class="soc-node" data-id="${st.id}" transform="translate(${p.x},${p.y})" opacity="${nodeOpacity}" style="cursor:pointer;">`;
 
@@ -379,7 +421,7 @@ const AppSociogram = {
                 svg += `<text y="${r + cfg.fontSize + 3}" text-anchor="middle" font-size="${cfg.fontSize}" font-weight="bold" fill="#000000" stroke="#ffffff" stroke-width="3" paint-order="stroke" font-family="sans-serif">${label}</text>`;
             }
 
-            svg += `<title>${idx + 1}. ${st.fio} (${stStatus})</title></g>`;
+            svg += `<title>${listNum}. ${st.fio} (${stStatus})</title></g>`;
         });
 
         svg += `
@@ -398,28 +440,34 @@ const AppSociogram = {
         if (!wrap) return this.renderModal();
         const cls = AppClasses.getCurrentClass();
         const soc = AppSociometry.ensureConfig(cls);
-        const students = (cls.students || []).filter(s => s.status === 'active');
+        const allStudents = (cls.students || []).filter(s => s.status === 'active');
+        const visibleStudents = this.getVisibleStudents(allStudents);
         const stats = AppSociometry.calculateStats(cls);
-        wrap.innerHTML = this.buildSVG(soc, students, stats, soc.positions);
+        wrap.innerHTML = this.buildSVG(soc, allStudents, visibleStudents, stats, soc.positions);
         this.bindDragEvents(cls);
+    },
+
+    setTargetLayout(val) {
+        this.styleConfig.targetLayout = val;
+        this.resetLayout();
     },
 
     setMode(m) {
         this.mode = m;
         const cls = AppClasses.getCurrentClass();
-        const students = (cls.students || []).filter(s => s.status === 'active');
+        const allStudents = (cls.students || []).filter(s => s.status === 'active');
         const stats = AppSociometry.calculateStats(cls);
-        if (m === 'target') this.computePositions(cls, students, stats, true);
+        if (m === 'target') this.computePositions(cls, allStudents, stats, true);
         this.renderModal();
     },
 
     resetLayout() {
         const cls = AppClasses.getCurrentClass();
         if (!cls) return;
-        const students = (cls.students || []).filter(s => s.status === 'active');
+        const allStudents = (cls.students || []).filter(s => s.status === 'active');
         const stats = AppSociometry.calculateStats(cls);
         this.selectedNodeId = null;
-        this.computePositions(cls, students, stats, true);
+        this.computePositions(cls, allStudents, stats, true);
         AppCore.triggerDataChange();
         this.renderModal();
     },
@@ -432,7 +480,8 @@ const AppSociogram = {
     autoSpread() {
         const cls = AppClasses.getCurrentClass();
         const soc = AppSociometry.ensureConfig(cls);
-        const students = (cls.students || []).filter(s => s.status === 'active');
+        const allStudents = (cls.students || []).filter(s => s.status === 'active');
+        const visibleStudents = this.getVisibleStudents(allStudents);
         const stats = AppSociometry.calculateStats(cls);
         const pos = soc.positions;
         const w = 880, h = 620;
@@ -440,9 +489,9 @@ const AppSociogram = {
         const zoneRadii = { leader: 58, popular: 132, accepted: 205, out: 276 };
 
         for (let iter = 0; iter < 60; iter++) {
-            for (let i = 0; i < students.length; i++) {
-                for (let j = i + 1; j < students.length; j++) {
-                    const p1 = pos[students[i].id], p2 = pos[students[j].id];
+            for (let i = 0; i < visibleStudents.length; i++) {
+                for (let j = i + 1; j < visibleStudents.length; j++) {
+                    const p1 = pos[visibleStudents[i].id], p2 = pos[visibleStudents[j].id];
                     if (!p1 || !p2) continue;
                     let dx = p1.x - p2.x, dy = p1.y - p2.y;
                     let dist = Math.hypot(dx, dy) || 1;
@@ -456,7 +505,7 @@ const AppSociogram = {
                 }
             }
 
-            students.forEach(st => {
+            visibleStudents.forEach(st => {
                 const p = pos[st.id];
                 if (!p) return;
                 if (this.mode === 'target') {
