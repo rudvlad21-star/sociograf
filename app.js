@@ -1,4 +1,4 @@
-\const AppCore = {
+const AppCore = {
     STORAGE_KEY: 'sociograf_school_db_v1',
     currentProfileId: null,
     classScopeFilter: 'my', // 'my' (Мои классы) | 'all' (Вся школа)
