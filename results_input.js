@@ -19,6 +19,13 @@ const AppResultsInput = {
         return Array.isArray(method.options) ? method.options : [];
     },
 
+    getDiagShortMark(diagStatus) {
+        if (diagStatus === 'absent') return ' ⏳';
+        if (diagStatus === 'refusal') return ' 🚫';
+        if (diagStatus === 'home') return ' 🏠';
+        return '';
+    },
+
     evaluateStudent(cls, method, studentId) {
         if (!cls.methodResults) cls.methodResults = {};
         const stRes = (cls.methodResults[method.id] && cls.methodResults[method.id][studentId]) || {};
@@ -78,7 +85,6 @@ const AppResultsInput = {
         this.attachKeyboardNavigation();
         this.renderUI(cls, students, assigned);
     },
-
     renderUI(cls, students, assigned) {
         const container = document.getElementById('tab-input');
         const activeMethod = assigned.find(m => m.id === this.activeMethodId);
@@ -113,6 +119,7 @@ const AppResultsInput = {
                 : this.renderSingleStudentMode(cls, students, activeMethod, activeStudent, evalData)}
         `;
     },
+
     setInputMode(mode) {
         this.inputMode = mode;
         this.render();
@@ -135,10 +142,11 @@ const AppResultsInput = {
                     <tbody>
                         ${students.map((st, idx) => {
                             const stEval = this.evaluateStudent(cls, method, st.id);
+                            const mark = this.getDiagShortMark(st.diagStatus);
                             return `
                                 <tr style="cursor:default;">
                                     <td>${idx + 1}</td>
-                                    <td><b>${AppCore.formatStudentName(st.fio)}</b></td>
+                                    <td><b>${AppCore.formatStudentName(st.fio)}${mark}</b></td>
                                     ${questions.map((q, qIdx) => {
                                         const opts = this.getQuestionOptions(method, q);
                                         const chosen = stEval.stRes[qIdx];
@@ -178,13 +186,14 @@ const AppResultsInput = {
                     ${students.map((st, idx) => {
                         const isSel = st.id === activeStudent.id;
                         const stEval = this.evaluateStudent(cls, activeMethod, st.id);
+                        const mark = this.getDiagShortMark(st.diagStatus);
                         let bg = 'var(--bg)', color = 'var(--text)', border = 'var(--border)';
                         if (isSel) { bg = 'var(--primary)'; color = '#fff'; border = 'var(--primary)'; }
                         else if (stEval.isComplete) { bg = '#dcfce7'; color = '#166534'; border = '#86efac'; }
                         return `
                             <button onclick="AppResultsInput.selectStudent('${st.id}')"
                                     style="padding:7px 10px; border:2px solid ${border}; border-radius:6px; cursor:pointer; font-size:13px; text-align:left; display:flex; justify-content:space-between; align-items:center; background:${bg}; color:${color}; font-weight:${isSel || stEval.isComplete ? '600' : '400'};">
-                                <span>${idx + 1}. ${AppCore.formatStudentName(st.fio)}</span>
+                                <span>${idx + 1}. ${AppCore.formatStudentName(st.fio)}${mark}</span>
                                 <span style="font-size:11px; opacity:0.85;">${stEval.answeredCount}/${stEval.totalQ}</span>
                             </button>`;
                     }).join('')}
@@ -403,6 +412,7 @@ const AppResultsInput = {
             </div>`;
         document.body.appendChild(modal);
     },
+
     executeExport() {
         const cls = AppClasses.getCurrentClass();
         if (!cls) return;
@@ -450,7 +460,6 @@ const AppResultsInput = {
 
         document.getElementById('modal-results-export')?.remove();
     },
-
     exportToExcel(cls, allStudents, methods, opts) {
         if (typeof XLSX === 'undefined') {
             return alert("Библиотека Excel (XLSX) не загружена. Попробуйте выгрузку в Word.");
@@ -490,7 +499,7 @@ const AppResultsInput = {
                 students.forEach((st, idx) => {
                     const ev = this.evaluateStudent(cls, m, st.id);
                     const r = [idx + 1, st.fio];
-                    if (opts.addGender) r.push(st.gender === 'F' ? 'Ж' : 'М');
+                    if (opts.addGender) r.push(st.gender === 'Ж' ? 'Ж' : 'М');
                     r.push(
                         `${ev.answeredCount}/${ev.totalQ}`,
                         ev.answeredCount > 0 ? ev.rawScore : '',
@@ -560,6 +569,7 @@ const AppResultsInput = {
         const fileTag = methods.length === 1 ? methods.at(0).title.split('(').at(0).trim().replace(/\s+/g, '_') : 'Все_методики';
         XLSX.writeFile(wb, `${cls.name}_${fileTag}_${new Date().toISOString().slice(0, 10)}.xlsx`);
     },
+
     buildAnalyticsRows(cls, allStudents, m, opts) {
         const tested = allStudents.filter(s => this.evaluateStudent(cls, m, s.id).answeredCount > 0);
         const totalActive = allStudents.length;
@@ -601,7 +611,6 @@ const AppResultsInput = {
 
         return rows;
     },
-
     exportToWord(cls, allStudents, methods, opts) {
         let bodyHtml = '';
 
@@ -651,7 +660,7 @@ const AppResultsInput = {
                                 return `<tr style="${rowBg}">
                                     <td align="center">${idx + 1}</td>
                                     <td>${st.fio}</td>
-                                    ${opts.addGender ? `<td align="center">${st.gender === 'F' ? 'Ж' : 'М'}</td>` : ''}
+                                    ${opts.addGender ? `<td align="center">${st.gender === 'Ж' ? 'Ж' : 'М'}</td>` : ''}
                                     <td align="center">${ev.answeredCount}/${ev.totalQ}</td>
                                     <td align="center"><b>${ev.answeredCount > 0 ? ev.rawScore : '—'}</b></td>
                                     <td>${ev.levelObj.label}</td>
@@ -702,7 +711,7 @@ const AppResultsInput = {
         });
 
         const fullDoc = `
-            <html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word" xmlns="http://w3.org">
+            <html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns="http://w3.org">
             <head><meta charset="utf-8"><title>Протокол диагностики</title>
             <style>body { font-family: "Times New Roman", serif; font-size: 12pt; }</style></head>
             <body>${bodyHtml}</body></html>`;
