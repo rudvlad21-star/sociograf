@@ -6,7 +6,7 @@ const AppResultsInput = {
 
     render() {
         const cls = AppClasses.getCurrentClass();
-        const container = document.getElementById('tab-results');
+        const container = document.getElementById('tab-input');
         if (!cls || !container) return;
 
         this.bindKeyboardInput();
@@ -20,7 +20,7 @@ const AppResultsInput = {
             container.innerHTML = `
                 <div style="text-align:center; padding:36px 20px; color:var(--muted);">
                     <p style="font-size:16px; margin-bottom:12px;">Для класса <b>${cls.name}</b> ещё не выбраны методики.</p>
-                    <button class="btn btn-primary" onclick="AppClasses.switchSubTab('methods')">Перейти к выбору методик ➔</button>
+                    <button class="btn btn-primary" onclick="AppClasses.switchTab('tab-methods')">Перейти к выбору методик ➔</button>
                 </div>`;
             return;
         }
@@ -34,7 +34,7 @@ const AppResultsInput = {
             container.innerHTML = `
                 <div style="text-align:center; padding:36px 20px; color:var(--muted);">
                     <p style="font-size:16px; margin-bottom:12px;">В классе <b>${cls.name}</b> нет учеников, участвующих в диагностике.</p>
-                    <button class="btn btn-primary" onclick="AppClasses.switchSubTab('students')">Перейти к списку класса ➔</button>
+                    <button class="btn btn-primary" onclick="AppClasses.switchTab('tab-students')">Перейти к списку класса ➔</button>
                 </div>`;
             return;
         }
@@ -82,6 +82,7 @@ const AppResultsInput = {
 
                         return `
                             <button onclick="AppResultsInput.selectStudent('${st.id}')"
+                                    title="${st.fio}"
                                     style="padding:7px 10px; border:2px solid ${border}; border-radius:6px; cursor:pointer; font-size:13px; text-align:left; background:${bg}; color:${color}; font-weight:${isSelected || isDone ? '600' : '400'};">
                                 ${idx + 1}. ${AppCore.formatStudentName(st.fio)} ${isDone ? '✔' : ''}
                             </button>`;
@@ -98,7 +99,7 @@ const AppResultsInput = {
         this.keyListenerBound = true;
 
         document.addEventListener('keydown', (e) => {
-            const tabResults = document.getElementById('tab-results');
+            const tabResults = document.getElementById('tab-input');
             if (!tabResults || !tabResults.classList.contains('active')) return;
             if (document.querySelector('.modal.open')) return;
             const tag = (e.target && e.target.tagName) || '';
@@ -220,13 +221,7 @@ const AppResultsInput = {
             else if (stenNum === 9) { stenLabel += ' — Высокая тревожность (группа риска)'; rec = 'Требуется индивидуальная психокоррекционная работа.'; }
             else { stenLabel += ' — Очень высокая тревожность (критический риск)'; rec = 'Необходима первоочередная консультация психолога и родителей.'; }
 
-            return {
-                total,
-                answeredCount,
-                level: { label: stenLabel, risk: isRisk, recommendation: rec },
-                subscales,
-                missingIndices
-            };
+            return { total, answeredCount, level: { label: stenLabel, risk: isRisk, recommendation: rec }, subscales, missingIndices };
         }
 
         const matchedLevel = (method.levels || []).find(l => total >= l.min && total <= l.max) || (method.levels || []).at(0) || null;
@@ -274,10 +269,10 @@ const AppResultsInput = {
 
                 <div style="display:flex; flex-direction:column; gap:8px;">
                     ${qs.map((q, qIdx) => {
-                        const qText = typeof q === 'object' ? q.q : q;
+                        const qText = typeof q === 'object' ? (q.text || q.q || '') : q;
                         const qOpts = (typeof q === 'object' && Array.isArray(q.opts))
                             ? q.opts.map(o => ({ text: o.t, score: o.s }))
-                            : opts;
+                            : opts.map(o => ({ text: o.label, score: o.score }));
                         const chosen = ans[qIdx];
                         const isFocused = qIdx === this.focusedQuestionIdx;
 
@@ -308,6 +303,7 @@ const AppResultsInput = {
                 </div>
             </div>`;
     },
+
     setAnswer(stId, qIdx, optIdx, advanceFocus = false) {
         const cls = AppClasses.getCurrentClass();
         const method = AppMethods.getAllMethods().find(m => m.id === this.activeMethodId);
@@ -347,7 +343,6 @@ const AppResultsInput = {
         AppCore.triggerDataChange();
         this.render();
     },
-
     importFromExcel() {
         const cls = AppClasses.getCurrentClass();
         const method = AppMethods.getAllMethods().find(m => m.id === this.activeMethodId);
@@ -556,7 +551,6 @@ const AppResultsInput = {
         }
         document.getElementById('modal-export-proto')?.remove();
     },
-
     buildAnalyticsRows(cls, allStudents, m, opts) {
         const rows = [];
         const buckets = {};
@@ -633,6 +627,7 @@ const AppResultsInput = {
 
         return rows;
     },
+
     exportToExcel(cls, allStudents, methods, opts) {
         if (typeof XLSX === 'undefined') return alert("Библиотека Excel не подключена.");
         const wb = XLSX.utils.book_new();
