@@ -1,9 +1,18 @@
 const AppClasses = {
     currentClassId: null,
     editingStudentId: null,
+    seatingState: null,
+    seatingSwapIndex: null,
 
     getCurrentClass() {
         return AppCore.getSharedClasses().find(c => c.id === this.currentClassId) || null;
+    },
+
+    getDiagStatusBadge(diagStatus) {
+        if (diagStatus === 'absent') return '<span class="badge" style="background:#fef3c7; color:#92400e; margin-left:4px;">⏳ Не пришёл</span>';
+        if (diagStatus === 'refusal') return '<span class="badge" style="background:#fee2e2; color:#991b1b; margin-left:4px;">🚫 Отказ</span>';
+        if (diagStatus === 'home') return '<span class="badge" style="background:#e0e7ff; color:#3730a3; margin-left:4px;">🏠 Надомное</span>';
+        return '';
     },
 
     openClass(clsId) {
@@ -69,7 +78,6 @@ const AppClasses = {
         if (fam.endsWith('ова') || fam.endsWith('ева') || fam.endsWith('ина') || fam.endsWith('ая')) return 'Ж';
         return 'М';
     },
-
     renderStudentsTable() {
         const cls = this.getCurrentClass();
         const tbody = document.getElementById('students-tbody');
@@ -86,6 +94,8 @@ const AppClasses = {
         tbody.innerHTML = list.map((st, idx) => {
             const isOut = st.status !== 'active';
             const archCount = (st.archiveResults || []).length;
+            const diagBadge = this.getDiagStatusBadge(st.diagStatus);
+            const noteHtml = st.note ? `<span class="note-tag">${st.note}</span>` : '';
             return `
                 <tr onclick="AppClasses.openStudentCard('${st.id}')" style="${isOut ? 'opacity:0.55;' : ''}">
                     <td>${idx + 1}</td>
@@ -97,7 +107,7 @@ const AppClasses = {
                     <td style="text-align:center;" onclick="event.stopPropagation(); AppClasses.toggleGender('${st.id}')">
                         <button class="gender-badge ${st.gender === 'Ж' ? 'female' : 'male'}" title="Нажмите, чтобы сменить пол">${st.gender || 'М'}</button>
                     </td>
-                    <td>${st.note ? `<span class="note-tag">${st.note}</span>` : '<span style="color:var(--muted); font-size:12px;">—</span>'}</td>
+                    <td>${(noteHtml || diagBadge) ? `${noteHtml}${diagBadge}` : '<span style="color:var(--muted); font-size:12px;">—</span>'}</td>
                     <td style="text-align:center;" onclick="event.stopPropagation();">
                         <button class="close-btn" style="font-size:13px;" onclick="AppClasses.toggleArchiveStudent('${st.id}')" title="${isOut ? 'Вернуть в класс' : 'Перевести в выбывшие'}">
                             ${isOut ? '↩️' : '✖'}
@@ -106,6 +116,7 @@ const AppClasses = {
                 </tr>`;
         }).join('');
     },
+
     addStudentManual() {
         const inp = document.getElementById('manual-student-fio');
         const fio = (inp?.value || '').trim();
@@ -119,6 +130,7 @@ const AppClasses = {
             fio: fio,
             gender: this.guessGender(fio),
             note: '',
+            diagStatus: '',
             status: 'active',
             history: '',
             archiveResults: []
@@ -146,7 +158,6 @@ const AppClasses = {
         AppCore.triggerDataChange();
         this.renderStudentsTable();
     },
-
     parseAndAddRows(rows) {
         const cls = this.getCurrentClass();
         if (!cls) return 0;
@@ -180,6 +191,7 @@ const AppClasses = {
                 fio: fio,
                 gender: explicitGender || this.guessGender(fio),
                 note: '',
+                diagStatus: '',
                 status: 'active',
                 history: '',
                 archiveResults: []
@@ -242,6 +254,8 @@ const AppClasses = {
         document.getElementById('card-student-fio').value = st.fio || '';
         document.getElementById('card-student-gender').value = st.gender || 'М';
         document.getElementById('card-student-note').value = st.note || '';
+        const diagSel = document.getElementById('card-student-diag-status');
+        if (diagSel) diagSel.value = st.diagStatus || '';
         document.getElementById('card-student-history').value = Array.isArray(st.history) ? st.history.join('\n') : (st.history || '');
 
         const datalist = document.getElementById('arch-methods-datalist');
@@ -252,7 +266,6 @@ const AppClasses = {
         this.renderArchiveList(st);
         document.getElementById('student-drawer')?.classList.add('open');
     },
-
     renderArchiveList(st) {
         const box = document.getElementById('card-student-archive-list');
         if (!box) return;
@@ -328,10 +341,274 @@ const AppClasses = {
         if (newFio) st.fio = newFio;
         st.gender = document.getElementById('card-student-gender')?.value || 'М';
         st.note = (document.getElementById('card-student-note')?.value || '').trim();
+        st.diagStatus = document.getElementById('card-student-diag-status')?.value || '';
         st.history = (document.getElementById('card-student-history')?.value || '').trim();
 
         AppCore.triggerDataChange();
         this.closeStudentCard();
+    },
+
+    openStudentMemo() {
+        const cls = this.getCurrentClass();
+        const st = (cls?.students || []).find(s => s.id === this.editingStudentId);
+        if (!cls || !st || typeof AppPrintPreview === 'undefined') return;
+
+        const fio = (document.getElementById('card-student-fio')?.value || st.fio).trim();
+        const note = (document.getElementById('card-student-note')?.value || st.note || '').trim();
+        const diagVal = document.getElementById('card-student-diag-status')?.value || st.diagStatus || '';
+        const history = (document.getElementById('card-student-history')?.value || st.history || '').trim();
+        const diagNames = { absent: 'Не пришёл (донесёт)', refusal: 'Отказ от диагностики', home: 'Надомное обучение' };
+
+        const allMethods = typeof AppMethods !== 'undefined' ? AppMethods.getAllMethods() : [];
+        const assignedIds = cls.selectedMethods || cls.assignedMethods || [];
+        const diagLines = [];
+        assignedIds.forEach(mId => {
+            const m = allMethods.find(x => x.id === mId);
+            const raw = cls.methodResults?.[mId]?.[st.id];
+            if (!m || !raw || typeof AppReports === 'undefined') return;
+            const res = AppReports.evalStudentMethod(m, raw, cls.name);
+            if (res) {
+                diagLines.push(`<li><b>${m.title}:</b> ${res.label} (${res.score} б.)${res.risk ? ' — <b>⚠️ Группа риска</b>' : ''}${res.subscalesText ? `<br><span style="font-size:10.5pt;">Шкалы: ${res.subscalesText}</span>` : ''}</li>`);
+            }
+        });
+
+        let socioHtml = '<p>Данные социометрии в текущем учебном году отсутствуют.</p>';
+        if (typeof AppSociometry !== 'undefined') {
+            const stats = AppSociometry.calculateStats(cls);
+            const sObj = stats[st.id];
+            if (sObj && (sObj.posTotal > 0 || sObj.negTotal > 0)) {
+                socioHtml = `<p><b>Статус в классе:</b> ${sObj.statusLabel} (+: ${sObj.posTotal}, −: ${sObj.negTotal}).${sObj.reasonsList.length ? `<br><b>Причины отвержения в анкетах:</b> ${sObj.reasonsList.join('; ')}.` : ''}</p>`;
+            }
+        }
+
+        const archList = Array.isArray(st.archiveResults) ? st.archiveResults : [];
+        const html = `
+            <h2 style="text-align:center; margin:0 0 6px 0;">ПАМЯТКА ПЕДАГОГА-ПСИХОЛОГА ДЛЯ ИНДИВИДУАЛЬНОЙ БЕСЕДЫ</h2>
+            <p><b>Обучающийся:</b> ${fio} &nbsp;|&nbsp; <b>Класс:</b> ${cls.name} &nbsp;|&nbsp; <b>Дата:</b> ${new Date().toLocaleDateString('ru-RU')} г.</p>
+            ${note ? `<p><b>Особая пометка:</b> ${note}</p>` : ''}
+            ${diagVal ? `<p><b>Участие в диагностике:</b> ${diagNames[diagVal] || diagVal}</p>` : ''}
+            <h4>1. Актуальные результаты диагностики (${cls.name}):</h4>
+            ${diagLines.length ? `<ul>${diagLines.join('')}</ul>` : '<p>Актуальные тесты ещё не заполнены.</p>'}
+            <h4>2. Социометрический статус в коллективе:</h4>
+            ${socioHtml}
+            ${archList.length ? `<h4>3. Архив диагностики за прошлые годы:</h4><ul>${archList.map(a => `<li><b>[${a.year}] ${a.methodTitle}:</b> ${a.resultText}${a.isRisk ? ' (⚠️ Риск)' : ''}</li>`).join('')}</ul>` : ''}
+            <h4>4. Рабочие заметки и динамика наблюдений:</h4>
+            <p>${history ? history.replace(/\n/g, '<br>') : 'Заметок пока нет.'}</p>
+        `;
+
+        AppPrintPreview.open({
+            title: `Памятка для беседы — ${fio}`,
+            fileName: `Памятка_${fio.split(' ')[0]}_${cls.name}`,
+            html: html,
+            orientation: 'portrait'
+        });
+    },
+    openSeatingModal() {
+        const cls = this.getCurrentClass();
+        if (!cls) return;
+        const active = (cls.students || []).filter(s => s.status === 'active');
+        if (active.length === 0) return alert("В классе пока нет учеников для рассадки.");
+
+        const desksPerRow = Math.max(4, Math.ceil(active.length / 6));
+        if (!Array.isArray(cls.seatingPlan) || cls.seatingPlan.length !== desksPerRow * 6) {
+            this.autoGenerateSeating(false);
+        }
+        this.seatingSwapIndex = null;
+        this.renderSeatingModal();
+    },
+
+    autoGenerateSeating(rerender = true) {
+        const cls = this.getCurrentClass();
+        if (!cls) return;
+        const active = (cls.students || []).filter(s => s.status === 'active');
+        const desksPerRow = Math.max(4, Math.ceil(active.length / 6));
+        const totalSlots = desksPerRow * 6;
+        const mixGender = Boolean(document.getElementById('seat-mix-gender')?.checked ?? true);
+
+        const soc = (typeof AppSociometry !== 'undefined') ? AppSociometry.ensureConfig(cls) : { choices: {}, questions: [] };
+        const posQs = (soc.questions || []).filter(q => q.type !== 'neg').map(q => q.id);
+        const negQs = (soc.questions || []).filter(q => q.type === 'neg').map(q => q.id);
+
+        const isFrontDesk = (stId) => Boolean(soc.choices?.[stId]?.frontDesk);
+        const hasNegBetween = (idA, idB) => {
+            const cA = soc.choices?.[idA] || {};
+            const cB = soc.choices?.[idB] || {};
+            return negQs.some(qId => (cA[qId] || []).includes(idB) || (cB[qId] || []).includes(idA));
+        };
+        const isMutualPos = (idA, idB) => {
+            const cA = soc.choices?.[idA] || {};
+            const cB = soc.choices?.[idB] || {};
+            const aLikesB = posQs.some(qId => (cA[qId] || []).includes(idB));
+            const bLikesA = posQs.some(qId => (cB[qId] || []).includes(idA));
+            return aLikesB && bLikesA;
+        };
+
+        const pool = [...active].sort((a, b) => (isFrontDesk(b.id) ? 1 : 0) - (isFrontDesk(a.id) ? 1 : 0));
+        const used = new Set();
+        const pairs = [];
+
+        pool.forEach(st => {
+            if (used.has(st.id)) return;
+            used.add(st.id);
+            const candidates = pool.filter(other => !used.has(other.id) && !hasNegBetween(st.id, other.id));
+            candidates.sort((a, b) => {
+                const mutDiff = (isMutualPos(st.id, b.id) ? 1 : 0) - (isMutualPos(st.id, a.id) ? 1 : 0);
+                if (mutDiff !== 0) return mutDiff;
+                const fdDiff = (isFrontDesk(b.id) ? 1 : 0) - (isFrontDesk(a.id) ? 1 : 0);
+                if (fdDiff !== 0) return fdDiff;
+                if (mixGender) {
+                    const gDiff = (b.gender !== st.gender ? 1 : 0) - (a.gender !== st.gender ? 1 : 0);
+                    if (gDiff !== 0) return gDiff;
+                }
+                return 0;
+            });
+            const partner = candidates.at(0) || pool.find(other => !used.has(other.id)) || null;
+            if (partner) used.add(partner.id);
+            pairs.push([st.id, partner ? partner.id : null]);
+        });
+
+        pairs.sort((pA, pB) => {
+            const frontA = (pA[0] && isFrontDesk(pA[0])) || (pA[1] && isFrontDesk(pA[1])) ? 1 : 0;
+            const frontB = (pB[0] && isFrontDesk(pB[0])) || (pB[1] && isFrontDesk(pB[1])) ? 1 : 0;
+            return frontB - frontA;
+        });
+
+        const slots = new Array(totalSlots).fill(null);
+        let pIdx = 0;
+        for (let desk = 0; desk < desksPerRow; desk++) {
+            for (let row = 0; row < 3; row++) {
+                if (pIdx >= pairs.length) break;
+                const base = (row * desksPerRow + desk) * 2;
+                slots[base] = pairs[pIdx][0];
+                slots[base + 1] = pairs[pIdx][1];
+                pIdx++;
+            }
+        }
+
+        cls.seatingPlan = slots;
+        AppCore.triggerDataChange();
+        if (rerender) this.renderSeatingModal();
+    },
+
+    clickSeatSlot(slotIdx) {
+        const cls = this.getCurrentClass();
+        if (!cls || !Array.isArray(cls.seatingPlan)) return;
+        if (this.seatingSwapIndex === null) {
+            this.seatingSwapIndex = slotIdx;
+        } else {
+            const prev = this.seatingSwapIndex;
+            const tmp = cls.seatingPlan[prev];
+            cls.seatingPlan[prev] = cls.seatingPlan[slotIdx];
+            cls.seatingPlan[slotIdx] = tmp;
+            this.seatingSwapIndex = null;
+            AppCore.triggerDataChange();
+        }
+        this.renderSeatingModal();
+    },
+    renderSeatingModal() {
+        const cls = this.getCurrentClass();
+        if (!cls) return;
+        const active = (cls.students || []).filter(s => s.status === 'active');
+        const stMap = new Map(active.map(s => [s.id, s]));
+        const soc = (typeof AppSociometry !== 'undefined') ? AppSociometry.ensureConfig(cls) : { choices: {} };
+        const slots = cls.seatingPlan || [];
+        const desksPerRow = Math.max(4, Math.floor(slots.length / 6));
+
+        document.querySelectorAll('#modal-seating').forEach(el => el.remove());
+        const modal = document.createElement('div');
+        modal.id = 'modal-seating';
+        modal.className = 'modal open';
+        modal.onclick = (e) => { if (e.target === modal) modal.remove(); };
+
+        const renderSeatBtn = (slotIdx) => {
+            const stId = slots[slotIdx];
+            const st = stId ? stMap.get(stId) : null;
+            const isSel = this.seatingSwapIndex === slotIdx;
+            const isFd = st && soc.choices?.[st.id]?.frontDesk;
+            return `
+                <button onclick="AppClasses.clickSeatSlot(${slotIdx})"
+                        style="flex:1; padding:6px 6px; border-radius:6px; border:2px solid ${isSel ? 'var(--primary)' : 'var(--border)'}; background:${isSel ? 'rgba(37,99,235,0.12)' : 'var(--card)'}; color:var(--text); font-size:12px; cursor:pointer; text-align:center; min-height:36px;">
+                    ${st ? `<b>${AppCore.formatStudentName(st.fio)}</b>${isFd ? ' 👓' : ''}` : '<span style="color:var(--muted);">— пусто —</span>'}
+                </button>`;
+        };
+
+        let rowsHtml = '';
+        for (let row = 0; row < 3; row++) {
+            let desksHtml = '';
+            for (let desk = 0; desk < desksPerRow; desk++) {
+                const base = (row * desksPerRow + desk) * 2;
+                desksHtml += `
+                    <div style="background:var(--bg); border:1px solid var(--border); border-radius:8px; padding:6px; display:flex; flex-direction:column; gap:4px;">
+                        <div style="font-size:11px; color:var(--muted); text-align:center;">Парта ${desk + 1}</div>
+                        <div style="display:flex; gap:4px;">${renderSeatBtn(base)}${renderSeatBtn(base + 1)}</div>
+                    </div>`;
+            }
+            rowsHtml += `<div><div style="font-weight:700; text-align:center; margin-bottom:6px; font-size:13px;">Ряд ${row + 1}</div><div style="display:flex; flex-direction:column; gap:6px;">${desksHtml}</div></div>`;
+        }
+
+        modal.innerHTML = `
+            <div class="modal-content" style="width:1060px; max-width:97vw; padding:18px;">
+                <div class="modal-header" style="margin-bottom:10px;">
+                    <h3>🪑 Конструктор рассадки за парты (${cls.name} класс)</h3>
+                    <button class="close-btn" onclick="document.getElementById('modal-seating').remove()">✖</button>
+                </div>
+                <div class="toolbar-row" style="justify-content:space-between; margin-bottom:12px; background:var(--bg); padding:8px 12px; border-radius:8px;">
+                    <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
+                        <button class="btn btn-primary" style="padding:5px 12px; font-size:13px;" onclick="AppClasses.autoGenerateSeating(true)">✨ Авторассадка по социометрии</button>
+                        <label style="font-size:13px; cursor:pointer;"><input type="checkbox" id="seat-mix-gender" checked> Чередовать М и Ж</label>
+                    </div>
+                    <button class="btn btn-success" style="padding:5px 12px; font-size:13px;" onclick="AppClasses.printSeatingA4()">📝 Предпросмотр / Печать схемы А4</button>
+                </div>
+                <div style="text-align:center; background:var(--primary); color:#fff; padding:5px; border-radius:6px; font-weight:700; font-size:13px; margin-bottom:12px;">ШКОЛЬНАЯ ДОСКА И СТОЛ УЧИТЕЛЯ</div>
+                <div style="display:grid; grid-template-columns:repeat(3, 1fr); gap:14px;">${rowsHtml}</div>
+                <div style="font-size:12px; color:var(--muted); margin-top:10px;">💡 Нажмите на одного ученика, а затем на другого (или пустое место), чтобы поменять их местами. Ученики с галочкой «👓 1–2 парта» из социометрии ставятся на первые парты.</div>
+            </div>`;
+        document.body.appendChild(modal);
+    },
+
+    printSeatingA4() {
+        const cls = this.getCurrentClass();
+        if (!cls || typeof AppPrintPreview === 'undefined') return;
+        const active = (cls.students || []).filter(s => s.status === 'active');
+        const stMap = new Map(active.map(s => [s.id, s]));
+        const slots = cls.seatingPlan || [];
+        const desksPerRow = Math.max(4, Math.floor(slots.length / 6));
+
+        let bodyRows = '';
+        for (let desk = 0; desk < desksPerRow; desk++) {
+            let cells = `<td align="center"><b>${desk + 1}</b></td>`;
+            for (let row = 0; row < 3; row++) {
+                const base = (row * desksPerRow + desk) * 2;
+                const s1 = slots[base] ? stMap.get(slots[base]) : null;
+                const s2 = slots[base + 1] ? stMap.get(slots[base + 1]) : null;
+                cells += `<td align="center">${s1 ? AppCore.formatStudentName(s1.fio) : '—'}</td><td align="center">${s2 ? AppCore.formatStudentName(s2.fio) : '—'}</td>`;
+            }
+            bodyRows += `<tr>${cells}</tr>`;
+        }
+
+        const html = `
+            <h2 style="text-align:center; margin:0 0 6px 0;">Схема рассадки обучающихся ${cls.name} класса</h2>
+            <p style="text-align:center; margin:0 0 10px 0; font-size:11pt;">Дата составления: ${new Date().toLocaleDateString('ru-RU')} г.</p>
+            <div style="border:2px solid #000; text-align:center; font-weight:bold; padding:6px; margin-bottom:10px; background:#f1f5f9;">ШКОЛЬНАЯ ДОСКА И РАБОЧЕЕ МЕСТО УЧИТЕЛЯ</div>
+            <table>
+                <thead>
+                    <tr>
+                        <th style="width:65px; text-align:center;">Парта</th>
+                        <th colspan="2" style="text-align:center;">1 ряд (у окна)</th>
+                        <th colspan="2" style="text-align:center;">2 ряд (средний)</th>
+                        <th colspan="2" style="text-align:center;">3 ряд (у стены)</th>
+                    </tr>
+                </thead>
+                <tbody>${bodyRows}</tbody>
+            </table>
+        `;
+
+        AppPrintPreview.open({
+            title: `Схема рассадки — ${cls.name} класс`,
+            fileName: `Рассадка_${cls.name}`,
+            html: html,
+            orientation: 'landscape'
+        });
     },
     async importFromJournalsFolder() {
         const sharedClasses = AppCore.getSharedClasses();
@@ -424,6 +701,7 @@ const AppClasses = {
                                 fio: fio,
                                 gender: this.guessGender(fio),
                                 note: '',
+                                diagStatus: '',
                                 status: 'active',
                                 history: '',
                                 archiveResults: []
