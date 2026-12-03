@@ -585,7 +585,7 @@ const AppSociogram = {
         };
     },
 
-        printSVG() {
+    printSVG() {
         const svgEl = document.getElementById('sociogram-svg');
         if (!svgEl) return;
         const cls = AppClasses.getCurrentClass();
@@ -593,18 +593,23 @@ const AppSociogram = {
         clone.removeAttribute('width');
         clone.removeAttribute('height');
         clone.style.width = '100%';
-        clone.style.maxHeight = '245mm';
+        clone.style.maxHeight = '265mm';
         clone.style.height = 'auto';
 
-        const html = `<h3 style="text-align:center; margin:0 0 8pt 0;">Социограмма классного коллектива (${cls.name} класс)</h3><div style="text-align:center;">${clone.outerHTML}</div>`;
-        if (typeof AppPrintPreview !== 'undefined') {
-            AppPrintPreview.open({
-                title: `Социограмма (${cls.name} класс)`,
-                fileName: `Социограмма_${cls.name}`,
-                html,
-                orientation: 'portrait'
-            });
-        }
+        const win = window.open('', '_blank');
+        win.document.write(`
+            <!DOCTYPE html><html lang="ru"><head><meta charset="UTF-8"><title>Социограмма ${cls.name}</title>
+            <style>
+                @page { size: A4 portrait; margin: 10mm; }
+                body { font-family: 'Times New Roman', serif; margin: 0; text-align: center; color: #000; }
+                h3 { margin: 0 0 8px 0; font-size: 14pt; }
+            </style></head>
+            <body>
+                <h3>Социограмма классного коллектива (${cls.name} класс)</h3>
+                ${clone.outerHTML}
+            </body></html>`);
+        win.document.close();
+        setTimeout(() => { win.focus(); win.print(); }, 300);
     },
 
     exportSVG() {

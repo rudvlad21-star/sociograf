@@ -12,21 +12,7 @@
     --base-font: 16px;
 }
 
-/* Тёмная тема */
-body.dark-theme {
-    --bg: #0f172a;
-    --card: #1e293b;
-    --text: #f1f5f9;
-    --muted: #94a3b8;
-    --border: #334155;
-    --primary: #3b82f6;
-    --primary-hover: #60a5fa;
-    --success: #22c55e;
-    --danger: #ef4444;
-    --warning: #f59e0b;
-}
-
-/* Мягкая пергаментная тема */
+/* Мягкая пергаментная тема (спокойная слоновая кость без резкой желтизны) */
 body.cream-theme {
     --bg: #f5f2eb;
     --card: #faf8f3;
@@ -57,17 +43,6 @@ body.gray-theme {
     --border: #d2d6dc;
     --primary: #4b5563;
     --primary-hover: #374151;
-}
-
-/* Спокойная мятная тема */
-body.mint-theme {
-    --bg: #eef7f4;
-    --card: #f8fcfa;
-    --text: #1e352f;
-    --muted: #52736a;
-    --border: #cce3dc;
-    --primary: #0d9488;
-    --primary-hover: #0f766e;
 }
 
 * {
@@ -126,6 +101,7 @@ body {
     justify-content: center;
     flex-wrap: wrap;
 }
+
 .profiles-grid, .classes-grid {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
@@ -183,7 +159,7 @@ body {
     align-items: center;
 }
 
-input[type="text"], input[type="number"], input[type="date"], input[type="time"], input[type="url"], select, textarea {
+input[type="text"], input[type="number"], input[type="date"], select, textarea {
     padding: 8px 12px;
     border: 1px solid var(--border);
     border-radius: 6px;
@@ -230,7 +206,6 @@ input[type="text"], input[type="number"], input[type="date"], input[type="time"]
 .btn-outline:hover {
     border-color: var(--primary);
 }
-
 .topbar, .class-header {
     background: var(--card);
     border-bottom: 1px solid var(--border);
@@ -521,12 +496,10 @@ body.pink-theme textarea {
     font-size: calc(var(--base-font) * 0.9) !important;
 }
 
-/* Белые печатные листы А4 и окно предпросмотра остаются белыми с чёрным текстом в любой теме */
+/* Белые печатные листы А4 остаются белыми с чёрным текстом в любой теме */
 body #printable-doc-a4, body #printable-doc-a4 *,
 body #printable-method-sheet, body #printable-method-sheet *,
-body #socio-print-area, body #socio-print-area *,
-body #preview-a4-sheet, body #preview-a4-sheet *,
-body .a4-sheet-page, body .a4-sheet-page * {
+body #socio-print-area, body #socio-print-area * {
     background-color: #ffffff !important;
     color: #000000 !important;
 }

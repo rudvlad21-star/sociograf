@@ -150,7 +150,8 @@ const AppSociometry = {
                     <button class="btn btn-outline" onclick="AppSociometry.importFromExcelFolder(false)">📂 Импорт Excel</button>
                     <button class="btn btn-outline" onclick="AppSociometry.importFromExcelFolder(true)" title="Загрузить старые Excel-таблицы социометрий за прошлые учебные годы в архив детей">📚 Архив (прошлые годы)</button>
                     <button class="btn btn-primary" onclick="if(typeof AppSociogram!=='undefined') AppSociogram.open()">🎯 Социограмма</button>
-                    <button class="btn btn-success" onclick="AppSociometry.printMatrixReport()">📝 Предпросмотр / Печать / Word</button>
+                    <button class="btn btn-outline" onclick="AppSociometry.printMatrixReport(false)">🖨️ Печать сводки</button>
+                    <button class="btn btn-success" onclick="AppSociometry.printMatrixReport(true)">📄 В Word</button>
                 </div>
             </div>
 
@@ -626,17 +627,47 @@ const AppSociometry = {
             <p style="margin-top:16px; font-size:11pt;">Педагог-психолог: _____________________ / ${profName} /</p>
         `;
 
-                if (typeof AppPrintPreview !== 'undefined') {
-            AppPrintPreview.open({
-                title: `Сводная ведомость социометрии (${cls.name} класс)`,
-                fileName: `Социометрия_${cls.name}`,
-                html: reportHtml,
-                orientation: 'portrait'
-            });
+        if (asWord) {
+            const fullDoc = `<!DOCTYPE html>
+<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word" xmlns="http://w3.org">
+<head>
+<meta charset="utf-8">
+<title>Социометрия ${cls.name}</title>
+<style>
+    @page { size: A4 portrait; margin: 10mm; }
+    body { font-family: 'Times New Roman', Times, serif; font-size: 11pt; color: #000000; }
+    table { width: 100%; border-collapse: collapse; table-layout: fixed; word-wrap: break-word; }
+    th, td { border: 1px solid #000000; padding: 4pt; }
+</style>
+</head>
+<body>${reportHtml}</body>
+</html>`;
+            const blob = new Blob(['\ufeff', fullDoc], { type: 'text/html;charset=utf-8' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = `Социометрия_${cls.name}_${new Date().toISOString().slice(0, 10)}.doc`;
+            document.body.appendChild(a);
+            a.click();
+            setTimeout(() => {
+                a.remove();
+                URL.revokeObjectURL(url);
+            }, 2000);
+        } else {
+            const win = window.open('', '_blank');
+            win.document.write(`
+                <!DOCTYPE html><html lang="ru"><head><meta charset="UTF-8"><title>Социометрия ${cls.name}</title>
+                <style>
+                    @page { size: A4 portrait; margin: 10mm; }
+                    body { font-family: 'Times New Roman', serif; color: #000; margin: 0; }
+                    table { width: 100%; border-collapse: collapse; table-layout: fixed; word-wrap: break-word; }
+                </style></head>
+                <body>${reportHtml}</body></html>`);
+            win.document.close();
+            setTimeout(() => { win.focus(); win.print(); }, 300);
         }
     }
 };
-
 
 
 
