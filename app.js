@@ -1,4 +1,4 @@
-const AppCore = {
+\const AppCore = {
     STORAGE_KEY: 'sociograf_school_db_v1',
     currentProfileId: null,
     classScopeFilter: 'my', // 'my' (Мои классы) | 'all' (Вся школа)
@@ -18,22 +18,42 @@ const AppCore = {
         this.migrateSharedClasses();
         this.applySettings();
         this.renderProfiles();
-        AppStorage.checkSavedFolder();
-        AppStorage.setupAutosave(this.data.settings.autosaveMode);
-        AppStorage.startHourlySnapshotLoop();
+        if (typeof AppStorage !== 'undefined') {
+            AppStorage.checkSavedFolder();
+            AppStorage.setupAutosave(this.data.settings.autosaveMode);
+            AppStorage.startHourlySnapshotLoop();
+        }
     },
 
     loadLocal() {
         try {
-            const raw = localStorage.getItem(this.STORAGE_KEY);
-            if (raw) {
+            const candidateKeys = [
+                this.STORAGE_KEY,
+                'sociograf_data_v1',
+                'sociograf_db_v1',
+                'sociograf_v1',
+                'sociograf_data'
+            ];
+            for (let i = 0; i < localStorage.length; i++) {
+                const k = localStorage.key(i);
+                if (k && k.toLowerCase().includes('sociograf') && !k.includes('token') && !k.includes('gist') && !k.includes('snap') && !candidateKeys.includes(k)) {
+                    candidateKeys.push(k);
+                }
+            }
+            for (const key of candidateKeys) {
+                const raw = localStorage.getItem(key);
+                if (!raw) continue;
                 const parsed = JSON.parse(raw);
-                if (parsed && Array.isArray(parsed.profiles)) {
+                if (parsed && Array.isArray(parsed.profiles) && parsed.profiles.length > 0) {
                     this.data = {
                         profiles: parsed.profiles,
                         sharedClasses: Array.isArray(parsed.sharedClasses) ? parsed.sharedClasses : [],
                         settings: { ...this.data.settings, ...(parsed.settings || {}) }
                     };
+                    if (key !== this.STORAGE_KEY) {
+                        this.saveLocal();
+                    }
+                    return;
                 }
             }
         } catch (e) {
@@ -73,14 +93,15 @@ const AppCore = {
             console.error("Ошибка сохранения в localStorage:", e);
         }
     },
-
     triggerDataChange() {
         this.saveLocal();
         const prof = this.getCurrentProfile();
-        if (!AppStorage.isOfflineMode() && (AppStorage.getGhToken() || AppStorage.getYaToken())) {
-            AppStorage.syncSmartToCloud(prof);
-        } else if (AppStorage.dirHandle) {
-            AppStorage.saveToFolder();
+        if (typeof AppStorage !== 'undefined') {
+            if (!AppStorage.isOfflineMode() && (AppStorage.getGhToken() || AppStorage.getYaToken())) {
+                AppStorage.syncSmartToCloud(prof);
+            } else if (AppStorage.dirHandle) {
+                AppStorage.saveToFolder();
+            }
         }
     },
 
@@ -127,6 +148,7 @@ const AppCore = {
         this.classScopeFilter = scope;
         this.renderDashboard();
     },
+
     showView(viewId) {
         document.querySelectorAll('.view').forEach(v => v.classList.remove('active'));
         const target = document.getElementById(viewId);
@@ -171,7 +193,9 @@ const AppCore = {
 
         this.showView('view-dashboard');
         this.renderDashboard();
-        if (!AppStorage.isOfflineMode() && AppStorage.getGhToken()) AppStorage.updatePresence();
+        if (typeof AppStorage !== 'undefined' && !AppStorage.isOfflineMode() && AppStorage.getGhToken()) {
+            AppStorage.updatePresence();
+        }
     },
 
     logoutProfile() {
@@ -179,7 +203,6 @@ const AppCore = {
         this.showView('view-profiles');
         this.renderProfiles();
     },
-
     renderDashboard() {
         const prof = this.getCurrentProfile();
         const grid = document.getElementById('classes-grid');
@@ -490,7 +513,6 @@ const AppCore = {
         if (!prof) return;
         if (!Array.isArray(prof.consultations)) prof.consultations = [];
         const today = new Date().toLocaleDateString('ru-RU');
-
         const countByCat = (cat) => prof.consultations.filter(c => c.category === cat).length;
 
         document.querySelectorAll('#modal-consultations').forEach(el => el.remove());
@@ -559,7 +581,6 @@ const AppCore = {
             </div>`;
         document.body.appendChild(modal);
     },
-
     addConsultation() {
         const prof = this.getCurrentProfile();
         if (!prof) return;
@@ -594,6 +615,7 @@ const AppCore = {
             });
         }
     },
+
     openAddProfileModal() {
         const name = prompt("Введите ФИО педагога-психолога:");
         if (!name || !name.trim()) return;
