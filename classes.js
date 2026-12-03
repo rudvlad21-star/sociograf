@@ -403,6 +403,8 @@ const AppClasses = {
             orientation: 'portrait'
         });
     },
+    seatingMixGender: true,
+
     openSeatingModal() {
         const cls = this.getCurrentClass();
         if (!cls) return;
@@ -417,13 +419,48 @@ const AppClasses = {
         this.renderSeatingModal();
     },
 
+    getDeskNote(cls, idA, idB, soc, stats) {
+        if (!idA && !idB) return '';
+        const reasons = [];
+        const fdA = idA && soc.choices?.[idA]?.frontDesk;
+        const fdB = idB && soc.choices?.[idB]?.frontDesk;
+        if (fdA || fdB) reasons.push('👓 1–2 парта (зрение)');
+
+        if (idA && idB) {
+            const posQs = (soc.questions || []).filter(q => q.type !== 'neg').map(q => q.id);
+            const negQs = (soc.questions || []).filter(q => q.type === 'neg').map(q => q.id);
+            const cA = soc.choices?.[idA] || {};
+            const cB = soc.choices?.[idB] || {};
+            const hasNeg = negQs.some(qId => (cA[qId] || []).includes(idB) || (cB[qId] || []).includes(idA));
+            if (hasNeg) {
+                reasons.push('⚠️ есть антипатия (лучше рассадить)');
+            } else {
+                const aToB = posQs.some(qId => (cA[qId] || []).includes(idB));
+                const bToA = posQs.some(qId => (cB[qId] || []).includes(idA));
+                if (aToB && bToA) reasons.push('🤝 взаимный выбор');
+                else if (aToB || bToA) reasons.push('👍 односторонняя симпатия');
+
+                const stA = stats[idA]?.statusLabel || '';
+                const stB = stats[idB]?.statusLabel || '';
+                const isSupportA = stA.startsWith('Лидер') || stA === 'Популярный';
+                const isSupportB = stB.startsWith('Лидер') || stB === 'Популярный';
+                const isNeedA = stA === 'Изолированный' || stA === 'Отвергаемый';
+                const isNeedB = stB === 'Изолированный' || stB === 'Отвергаемый';
+                if ((isSupportA && isNeedB) || (isSupportB && isNeedA)) {
+                    reasons.push('🌱 поддержка в коллективе');
+                }
+            }
+        }
+        return reasons.join(' • ');
+    },
+
     autoGenerateSeating(rerender = true) {
         const cls = this.getCurrentClass();
         if (!cls) return;
         const active = (cls.students || []).filter(s => s.status === 'active');
         const desksPerRow = Math.max(4, Math.ceil(active.length / 6));
         const totalSlots = desksPerRow * 6;
-        const mixGender = Boolean(document.getElementById('seat-mix-gender')?.checked ?? true);
+        const mixGender = this.seatingMixGender;
 
         const soc = (typeof AppSociometry !== 'undefined') ? AppSociometry.ensureConfig(cls) : { choices: {}, questions: [] };
         const posQs = (soc.questions || []).filter(q => q.type !== 'neg').map(q => q.id);
@@ -438,9 +475,7 @@ const AppClasses = {
         const isMutualPos = (idA, idB) => {
             const cA = soc.choices?.[idA] || {};
             const cB = soc.choices?.[idB] || {};
-            const aLikesB = posQs.some(qId => (cA[qId] || []).includes(idB));
-            const bLikesA = posQs.some(qId => (cB[qId] || []).includes(idA));
-            return aLikesB && bLikesA;
+            return posQs.some(qId => (cA[qId] || []).includes(idB)) && posQs.some(qId => (cB[qId] || []).includes(idA));
         };
 
         const pool = [...active].sort((a, b) => (isFrontDesk(b.id) ? 1 : 0) - (isFrontDesk(a.id) ? 1 : 0));
@@ -511,6 +546,7 @@ const AppClasses = {
         const active = (cls.students || []).filter(s => s.status === 'active');
         const stMap = new Map(active.map(s => [s.id, s]));
         const soc = (typeof AppSociometry !== 'undefined') ? AppSociometry.ensureConfig(cls) : { choices: {} };
+        const stats = (typeof AppSociometry !== 'undefined') ? AppSociometry.calculateStats(cls) : {};
         const slots = cls.seatingPlan || [];
         const desksPerRow = Math.max(4, Math.floor(slots.length / 6));
 
@@ -527,7 +563,7 @@ const AppClasses = {
             const isFd = st && soc.choices?.[st.id]?.frontDesk;
             return `
                 <button onclick="AppClasses.clickSeatSlot(${slotIdx})"
-                        style="flex:1; padding:6px 6px; border-radius:6px; border:2px solid ${isSel ? 'var(--primary)' : 'var(--border)'}; background:${isSel ? 'rgba(37,99,235,0.12)' : 'var(--card)'}; color:var(--text); font-size:12px; cursor:pointer; text-align:center; min-height:36px;">
+                        style="flex:1; padding:6px 5px; border-radius:6px; border:2px solid ${isSel ? 'var(--primary)' : 'var(--border)'}; background:${isSel ? 'rgba(37,99,235,0.12)' : 'var(--card)'}; color:var(--text); font-size:12px; cursor:pointer; text-align:center; min-height:36px;">
                     ${st ? `<b>${AppCore.formatStudentName(st.fio)}</b>${isFd ? ' 👓' : ''}` : '<span style="color:var(--muted);">— пусто —</span>'}
                 </button>`;
         };
@@ -537,17 +573,19 @@ const AppClasses = {
             let desksHtml = '';
             for (let desk = 0; desk < desksPerRow; desk++) {
                 const base = (row * desksPerRow + desk) * 2;
+                const noteTxt = this.getDeskNote(cls, slots[base], slots[base + 1], soc, stats);
                 desksHtml += `
                     <div style="background:var(--bg); border:1px solid var(--border); border-radius:8px; padding:6px; display:flex; flex-direction:column; gap:4px;">
                         <div style="font-size:11px; color:var(--muted); text-align:center;">Парта ${desk + 1}</div>
                         <div style="display:flex; gap:4px;">${renderSeatBtn(base)}${renderSeatBtn(base + 1)}</div>
+                        ${noteTxt ? `<div style="font-size:10.5px; color:var(--primary); text-align:center; line-height:1.25;">${noteTxt}</div>` : ''}
                     </div>`;
             }
             rowsHtml += `<div><div style="font-weight:700; text-align:center; margin-bottom:6px; font-size:13px;">Ряд ${row + 1}</div><div style="display:flex; flex-direction:column; gap:6px;">${desksHtml}</div></div>`;
         }
 
         modal.innerHTML = `
-            <div class="modal-content" style="width:1060px; max-width:97vw; padding:18px;">
+            <div class="modal-content" style="width:1080px; max-width:97vw; padding:18px;">
                 <div class="modal-header" style="margin-bottom:10px;">
                     <h3>🪑 Конструктор рассадки за парты (${cls.name} класс)</h3>
                     <button class="close-btn" onclick="document.getElementById('modal-seating').remove()">✖</button>
@@ -555,13 +593,13 @@ const AppClasses = {
                 <div class="toolbar-row" style="justify-content:space-between; margin-bottom:12px; background:var(--bg); padding:8px 12px; border-radius:8px;">
                     <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
                         <button class="btn btn-primary" style="padding:5px 12px; font-size:13px;" onclick="AppClasses.autoGenerateSeating(true)">✨ Авторассадка по социометрии</button>
-                        <label style="font-size:13px; cursor:pointer;"><input type="checkbox" id="seat-mix-gender" checked> Чередовать М и Ж</label>
+                        <label style="font-size:13px; cursor:pointer;"><input type="checkbox" ${this.seatingMixGender ? 'checked' : ''} onchange="AppClasses.seatingMixGender=this.checked; AppClasses.autoGenerateSeating(true);"> Чередовать М и Ж</label>
                     </div>
                     <button class="btn btn-success" style="padding:5px 12px; font-size:13px;" onclick="AppClasses.printSeatingA4()">📝 Предпросмотр / Печать схемы А4</button>
                 </div>
                 <div style="text-align:center; background:var(--primary); color:#fff; padding:5px; border-radius:6px; font-weight:700; font-size:13px; margin-bottom:12px;">ШКОЛЬНАЯ ДОСКА И СТОЛ УЧИТЕЛЯ</div>
                 <div style="display:grid; grid-template-columns:repeat(3, 1fr); gap:14px;">${rowsHtml}</div>
-                <div style="font-size:12px; color:var(--muted); margin-top:10px;">💡 Нажмите на одного ученика, а затем на другого (или пустое место), чтобы поменять их местами. Ученики с галочкой «👓 1–2 парта» из социометрии ставятся на первые парты.</div>
+                <div style="font-size:12px; color:var(--muted); margin-top:10px;">💡 Кликните на одного ученика, затем на другого — они поменяются местами. Под партами показаны психолого-педагогические обоснования по данным социометрии.</div>
             </div>`;
         document.body.appendChild(modal);
     },
@@ -571,16 +609,24 @@ const AppClasses = {
         if (!cls || typeof AppPrintPreview === 'undefined') return;
         const active = (cls.students || []).filter(s => s.status === 'active');
         const stMap = new Map(active.map(s => [s.id, s]));
+        const soc = (typeof AppSociometry !== 'undefined') ? AppSociometry.ensureConfig(cls) : { choices: {} };
+        const stats = (typeof AppSociometry !== 'undefined') ? AppSociometry.calculateStats(cls) : {};
         const slots = cls.seatingPlan || [];
         const desksPerRow = Math.max(4, Math.floor(slots.length / 6));
 
         let bodyRows = '';
+        const notesList = [];
         for (let desk = 0; desk < desksPerRow; desk++) {
             let cells = `<td align="center"><b>${desk + 1}</b></td>`;
             for (let row = 0; row < 3; row++) {
                 const base = (row * desksPerRow + desk) * 2;
                 const s1 = slots[base] ? stMap.get(slots[base]) : null;
                 const s2 = slots[base + 1] ? stMap.get(slots[base + 1]) : null;
+                const note = this.getDeskNote(cls, slots[base], slots[base + 1], soc, stats);
+                if (note && (s1 || s2)) {
+                    const names = [s1 ? AppCore.formatStudentName(s1.fio) : '', s2 ? AppCore.formatStudentName(s2.fio) : ''].filter(Boolean).join(' + ');
+                    notesList.push(`<li><b>Ряд ${row + 1}, парта ${desk + 1} (${names}):</b> ${note}</li>`);
+                }
                 cells += `<td align="center">${s1 ? AppCore.formatStudentName(s1.fio) : '—'}</td><td align="center">${s2 ? AppCore.formatStudentName(s2.fio) : '—'}</td>`;
             }
             bodyRows += `<tr>${cells}</tr>`;
@@ -588,12 +634,12 @@ const AppClasses = {
 
         const html = `
             <h2 style="text-align:center; margin:0 0 6px 0;">Схема рассадки обучающихся ${cls.name} класса</h2>
-            <p style="text-align:center; margin:0 0 10px 0; font-size:11pt;">Дата составления: ${new Date().toLocaleDateString('ru-RU')} г.</p>
-            <div style="border:2px solid #000; text-align:center; font-weight:bold; padding:6px; margin-bottom:10px; background:#f1f5f9;">ШКОЛЬНАЯ ДОСКА И РАБОЧЕЕ МЕСТО УЧИТЕЛЯ</div>
+            <p style="text-align:center; margin:0 0 8px 0; font-size:10.5pt;">Дата составления: ${new Date().toLocaleDateString('ru-RU')} г.</p>
+            <div style="border:2px solid #000; text-align:center; font-weight:bold; padding:5px; margin-bottom:8px; background:#f1f5f9;">ШКОЛЬНАЯ ДОСКА И РАБОЧЕЕ МЕСТО УЧИТЕЛЯ</div>
             <table>
                 <thead>
                     <tr>
-                        <th style="width:65px; text-align:center;">Парта</th>
+                        <th style="width:55px; text-align:center;">Парта</th>
                         <th colspan="2" style="text-align:center;">1 ряд (у окна)</th>
                         <th colspan="2" style="text-align:center;">2 ряд (средний)</th>
                         <th colspan="2" style="text-align:center;">3 ряд (у стены)</th>
@@ -601,6 +647,7 @@ const AppClasses = {
                 </thead>
                 <tbody>${bodyRows}</tbody>
             </table>
+            ${notesList.length ? `<h4 style="margin:10px 0 4px 0;">Психолого-педагогическое обоснование рассадки:</h4><ul style="margin:0; font-size:10pt;">${notesList.join('')}</ul>` : ''}
         `;
 
         AppPrintPreview.open({
