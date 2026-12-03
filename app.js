@@ -1,6 +1,7 @@
 const AppCore = {
     storageKey: 'sociograf_data_v2',
     currentProfileId: null,
+    dashboardScope: 'all', // 'my' | 'all'
     data: {
         profiles: [],
         sharedClasses: [],
@@ -12,8 +13,8 @@ const AppCore = {
             theme: 'light',
             fontScale: 100,
             autosaveMode: '5',
-            nameOrder: 'fam_short_name', // 'fam_short_name' | 'name_short_fam' | 'fam_name' | 'name_fam' | 'full'
-            nameShortLen: 1,             // 1..6 букв сокращения
+            nameOrder: 'fam_short_name',
+            nameShortLen: 1,
             dismissedHints: []
         };
     },
@@ -43,7 +44,6 @@ const AppCore = {
         }
     },
 
-    // Объединение классов из старых профилей в единую школьную базу без дубликатов
     migrateSharedClasses() {
         if (!Array.isArray(this.data.sharedClasses)) this.data.sharedClasses = [];
         let changed = false;
@@ -54,6 +54,7 @@ const AppCore = {
             }
             if (!Array.isArray(prof.hiddenMethodIds)) prof.hiddenMethodIds = [];
             if (!Array.isArray(prof.customMethods)) prof.customMethods = [];
+            if (!Array.isArray(prof.pinnedClassIds)) prof.pinnedClassIds = [];
             if (!prof.methodOverrides) prof.methodOverrides = {};
 
             if (Array.isArray(prof.classes) && prof.classes.length > 0) {
@@ -88,7 +89,6 @@ const AppCore = {
         if (!Array.isArray(this.data.sharedClasses)) this.data.sharedClasses = [];
         return this.data.sharedClasses;
     },
-
     saveLocal() {
         try {
             localStorage.setItem(this.storageKey, JSON.stringify(this.data));
@@ -113,6 +113,7 @@ const AppCore = {
             }
         }
     },
+
     getCurrentProfile() {
         return this.data.profiles.find(p => p.id === this.currentProfileId) || null;
     },
@@ -186,6 +187,7 @@ const AppCore = {
             settings: this.getDefaultProfileSettings(),
             customMethods: [],
             hiddenMethodIds: [],
+            pinnedClassIds: [],
             methodOverrides: {},
             cabinetEvents: []
         };
@@ -211,6 +213,8 @@ const AppCore = {
         this.currentProfileId = profId;
         const prof = this.getCurrentProfile();
         if (!prof) return;
+        if (!Array.isArray(prof.pinnedClassIds)) prof.pinnedClassIds = [];
+        this.dashboardScope = prof.pinnedClassIds.length > 0 ? 'my' : 'all';
 
         document.getElementById('screen-profiles').classList.remove('active');
         document.getElementById('screen-dashboard').classList.add('active');
@@ -227,7 +231,6 @@ const AppCore = {
         this.applySettings();
         this.renderProfiles();
     },
-
     promptNewClass() {
         const raw = prompt("Введите название нового класса (например: 1А, 5Б или 9В):");
         if (!raw || !raw.trim()) return;
@@ -239,14 +242,21 @@ const AppCore = {
             return;
         }
 
+        const newId = 'cls_' + Date.now();
         classes.push({
-            id: 'cls_' + Date.now(),
+            id: newId,
             name: cleanName,
             students: [],
             selectedMethods: [],
             assignedMethods: [],
             methodResults: {}
         });
+
+        const prof = this.getCurrentProfile();
+        if (prof) {
+            if (!Array.isArray(prof.pinnedClassIds)) prof.pinnedClassIds = [];
+            prof.pinnedClassIds.push(newId);
+        }
 
         this.triggerDataChange();
         this.renderDashboard();
@@ -262,17 +272,49 @@ const AppCore = {
             AppStorage.createHourlySnapshot(true);
         }
         this.data.sharedClasses = this.getSharedClasses().filter(c => c.id !== clsId);
+        (this.data.profiles || []).forEach(p => {
+            if (Array.isArray(p.pinnedClassIds)) p.pinnedClassIds = p.pinnedClassIds.filter(id => id !== clsId);
+        });
         this.triggerDataChange();
         this.renderDashboard();
     },
+
+    setDashboardScope(scope) {
+        this.dashboardScope = scope;
+        this.renderDashboard();
+    },
+
+    togglePinClass(clsId) {
+        const prof = this.getCurrentProfile();
+        if (!prof) return;
+        if (!Array.isArray(prof.pinnedClassIds)) prof.pinnedClassIds = [];
+        const idx = prof.pinnedClassIds.indexOf(clsId);
+        if (idx === -1) prof.pinnedClassIds.push(clsId);
+        else prof.pinnedClassIds.splice(idx, 1);
+        this.triggerDataChange();
+        this.renderDashboard();
+    },
+
     renderDashboard() {
         const grid = document.getElementById('classes-grid');
         if (!grid) return;
+
+        const prof = this.getCurrentProfile();
+        const pinnedIds = prof?.pinnedClassIds || [];
+        const btnMy = document.getElementById('btn-scope-my');
+        const btnAll = document.getElementById('btn-scope-all');
+        if (btnMy && btnAll) {
+            btnMy.className = `btn ${this.dashboardScope === 'my' ? 'btn-primary' : 'btn-outline'}`;
+            btnAll.className = `btn ${this.dashboardScope === 'all' ? 'btn-primary' : 'btn-outline'}`;
+        }
 
         const parallelFilter = document.getElementById('filter-class-parallel')?.value || 'all';
         const sortOrder = document.getElementById('sort-class-order')?.value || 'asc';
 
         let displayClasses = [...this.getSharedClasses()];
+        if (this.dashboardScope === 'my') {
+            displayClasses = displayClasses.filter(c => pinnedIds.includes(c.id));
+        }
 
         if (parallelFilter !== 'all') {
             displayClasses = displayClasses.filter(c => {
@@ -296,7 +338,14 @@ const AppCore = {
         });
 
         if (displayClasses.length === 0) {
-            grid.innerHTML = '<div style="grid-column:1/-1; color:var(--muted); padding:20px; text-align:center;">Классов по выбранному фильтру пока нет. Создайте класс вручную или загрузите из папки Журналы_классов.</div>';
+            if (this.dashboardScope === 'my') {
+                grid.innerHTML = `<div style="grid-column:1/-1; color:var(--muted); padding:24px; text-align:center;">
+                    В разделе «Мои классы» пока нет закреплённых классов.<br>
+                    <button class="btn btn-primary" style="margin-top:10px;" onclick="AppCore.setDashboardScope('all')">🏫 Открыть всю школу и отметить свои классы звёздочкой ★</button>
+                </div>`;
+            } else {
+                grid.innerHTML = '<div style="grid-column:1/-1; color:var(--muted); padding:20px; text-align:center;">Классов по выбранному фильтру пока нет. Создайте класс вручную или загрузите из папки Журналы_классов.</div>';
+            }
             return;
         }
 
@@ -304,8 +353,10 @@ const AppCore = {
             const activeCount = (cls.students || []).filter(s => s.status === 'active').length;
             const methodsCount = (cls.selectedMethods || cls.assignedMethods || []).length;
             const hasSocio = cls.sociometry && (Object.keys(cls.sociometry.choices || {}).length > 0 || Object.keys(cls.sociometry.manualCounts || {}).length > 0);
+            const isPinned = pinnedIds.includes(cls.id);
             return `
                 <div class="class-card" onclick="AppClasses.openClass('${cls.id}')">
+                    <button class="delete-prof-btn" style="right:36px; font-size:16px; color:${isPinned ? '#eab308' : 'var(--muted)'};" onclick="event.stopPropagation(); AppCore.togglePinClass('${cls.id}')" title="${isPinned ? 'Убрать из Моих классов' : 'Закрепить в Мои классы'}">${isPinned ? '★' : '☆'}</button>
                     <button class="delete-prof-btn" onclick="event.stopPropagation(); AppCore.deleteClass('${cls.id}')" title="Удалить класс">✖</button>
                     <div style="font-size:22px; font-weight:700; color:var(--primary); margin-bottom:6px;">Класс ${cls.name}</div>
                     <div style="font-size:13.5px; margin-bottom:4px;">Учеников в списке: <b>${activeCount}</b></div>
@@ -315,6 +366,92 @@ const AppCore = {
                 </div>
             `;
         }).join('');
+    },
+    openRiskPassport() {
+        if (typeof AppPrintPreview === 'undefined') return;
+        const prof = this.getCurrentProfile();
+        const pinnedIds = prof?.pinnedClassIds || [];
+        const allClasses = [...this.getSharedClasses()].sort((a, b) =>
+            String(a.name).localeCompare(String(b.name), 'ru', { numeric: true })
+        );
+        const scopeClasses = (this.dashboardScope === 'my' && pinnedIds.length > 0)
+            ? allClasses.filter(c => pinnedIds.includes(c.id))
+            : allClasses;
+
+        const allMethods = typeof AppMethods !== 'undefined' ? AppMethods.getAllMethods() : [];
+        const rows = [];
+
+        scopeClasses.forEach(cls => {
+            const active = (cls.students || []).filter(s => s.status === 'active');
+            const socioStats = (typeof AppSociometry !== 'undefined') ? AppSociometry.calculateStats(cls) : {};
+
+            active.forEach(st => {
+                if (st.diagStatus === 'refusal' || st.diagStatus === 'home') return;
+                const triggers = [];
+
+                const mIds = cls.selectedMethods || cls.assignedMethods || [];
+                mIds.forEach(mId => {
+                    const m = allMethods.find(x => x.id === mId);
+                    const raw = cls.methodResults?.[mId]?.[st.id];
+                    if (!m || !raw || typeof AppReports === 'undefined') return;
+                    const res = AppReports.evalStudentMethod(m, raw, cls.name);
+                    if (res && res.risk) {
+                        triggers.push(`${m.title.split('(').at(0).trim()}: ${res.label} (${res.score} б.)`);
+                    }
+                });
+
+                const sObj = socioStats[st.id];
+                if (sObj && sObj.statusLabel === 'Отвергаемый') {
+                    const rNote = sObj.reasonsList.length ? ` (${sObj.reasonsList.join(', ')})` : '';
+                    triggers.push(`Социометрия: Отвергаемый (−:${sObj.negTotal})${rNote}`);
+                }
+
+                if (triggers.length > 0) {
+                    rows.push({
+                        clsName: cls.name,
+                        fio: st.fio,
+                        note: st.note || '—',
+                        triggers: triggers.join('; ')
+                    });
+                }
+            });
+        });
+
+        const scopeTitle = (this.dashboardScope === 'my' && pinnedIds.length > 0) ? 'закреплённым классам' : 'образовательному учреждению';
+        const profName = prof?.name || 'Педагог-психолог';
+        const html = `
+            <h2 style="text-align:center; margin:0 0 6px 0;">Паспорт группы повышенного психолого-педагогического внимания</h2>
+            <p style="text-align:center; margin:0 0 10px 0; font-size:11pt;">Охват: по ${scopeTitle} | Дата: ${new Date().toLocaleDateString('ru-RU')} г. | Выявлено обучающихся: <b>${rows.length}</b> чел.</p>
+            <table>
+                <thead>
+                    <tr>
+                        <th style="width:36px; text-align:center;">№</th>
+                        <th style="width:65px; text-align:center;">Класс</th>
+                        <th style="width:26%;">ФИО обучающегося</th>
+                        <th>Выявленные показатели риска (методики / социометрия)</th>
+                        <th style="width:16%;">Пометка</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    ${rows.length ? rows.map((r, i) => `
+                        <tr>
+                            <td align="center">${i + 1}</td>
+                            <td align="center"><b>${r.clsName}</b></td>
+                            <td><b>${r.fio}</b></td>
+                            <td>${r.triggers}</td>
+                            <td>${r.note}</td>
+                        </tr>`).join('') : '<tr><td colspan="5" align="center">Обучающихся с показателями риска не выявлено.</td></tr>'}
+                </tbody>
+            </table>
+            <p style="margin-top:16px; font-size:11pt;">Педагог-психолог: _____________________ / ${profName} /</p>
+        `;
+
+        AppPrintPreview.open({
+            title: 'Паспорт группы риска',
+            fileName: 'Паспорт_группы_риска',
+            html: html,
+            orientation: 'portrait'
+        });
     },
 
     handleGlobalSearch(query) {
@@ -389,7 +526,7 @@ const AppCore = {
     },
     applySettings() {
         const s = this.getCurrentSettings();
-        document.body.classList.remove('dark-theme', 'gray-theme', 'mint-theme', 'cream-theme', 'pink-theme');
+        document.body.classList.remove('dark-theme', 'soft-gray-theme', 'gray-theme', 'mint-theme', 'cream-theme', 'pink-theme');
 
         if (s.theme === 'dark') {
             document.body.classList.add('dark-theme');
@@ -399,7 +536,7 @@ const AppCore = {
             document.documentElement.style.setProperty('--muted', '#94a3b8');
             document.documentElement.style.setProperty('--border', '#334155');
         } else if (s.theme === 'soft_gray') {
-            document.body.classList.add('gray-theme');
+            document.body.classList.add('soft-gray-theme');
             document.documentElement.style.setProperty('--bg', '#18181b');
             document.documentElement.style.setProperty('--card', '#27272a');
             document.documentElement.style.setProperty('--text', '#f4f4f5');
