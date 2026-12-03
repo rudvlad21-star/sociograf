@@ -615,7 +615,8 @@ const AppCore = {
             });
         }
     },
-
+    
+    createProfile() { this.openAddProfileModal(); },
     openAddProfileModal() {
         const name = prompt("Введите ФИО педагога-психолога:");
         if (!name || !name.trim()) return;
@@ -634,6 +635,7 @@ const AppCore = {
         this.renderProfiles();
     },
 
+    createClass() { this.openAddClassModal(); },
     openAddClassModal() {
         const prof = this.getCurrentProfile();
         if (!prof) return;
