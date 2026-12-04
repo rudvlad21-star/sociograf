@@ -3,22 +3,22 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Социограф — Рабочее место педагога-психолога</title>
+    <title>Социограф (Офлайн) — Рабочее место педагога-психолога</title>
     <link rel="stylesheet" href="styles.css">
+    <script>window.SOCIOGRAF_OFFLINE_ONLY = true;</script>
     <script src="xlsx.full.min.js"></script>
 </head>
 <body>
 
-    <!-- ЭКРАН 1: ВЫБОР ПРОФИЛЯ ПСИХОЛОГА И ОБЛАКА -->
+    <!-- ЭКРАН 1: ВЫБОР ПРОФИЛЯ ПСИХОЛОГА И ПАПКИ ПК -->
     <div id="screen-profiles" class="screen active">
         <div class="profile-container">
             <h1>Социограф</h1>
-            <p class="subtitle">Рабочее место педагога-психолога: диагностика, социометрия, бланки А4 и отчётность</p>
+            <p class="subtitle">Автономное рабочее место педагога-психолога: диагностика, социометрия, бланки А4 и отчётность</p>
 
             <div id="folder-status-box" class="folder-box">
-                <button class="btn btn-primary" onclick="AppStorage.connectYandexDisk()">☁️ Подключить Яндекс.Диск (по токену)</button>
-                <button class="btn btn-outline" onclick="AppStorage.selectWorkFolder()">📁 Выбрать папку на ПК</button>
-                <button class="btn btn-outline" onclick="AppStorage.importJsonFile()">📥 Восстановить из (.json)</button>
+                <button class="btn btn-primary" onclick="AppStorage.selectWorkFolder()">📁 Выбрать папку на ПК</button>
+                <button class="btn btn-outline" onclick="AppStorage.importJsonFile()">📥 Импорт файла (.json)</button>
             </div>
 
             <div id="profiles-list" class="profiles-grid"></div>
@@ -48,7 +48,6 @@
                            style="width:210px; padding:6px 10px; border-radius:6px; border:1px solid var(--border); font-size:13px;">
                     <div id="global-search-results" style="display:none; position:absolute; right:0; top:36px; width:380px; max-width:92vw; max-height:360px; overflow-y:auto; background:var(--card); border:1.5px solid var(--primary); border-radius:8px; box-shadow:0 8px 24px rgba(0,0,0,0.18); z-index:999; padding:6px;"></div>
                 </div>
-                <span id="online-colleagues-badge" class="badge" style="display:none; background:var(--success); font-size:11px;">🟢 В сети</span>
                 <span id="autosave-indicator" class="save-status global-save-badge" style="font-size:11px; color:var(--muted);">Сохранено</span>
                 <button class="btn btn-primary" onclick="AppCabinet.open()">📅 Мой кабинет</button>
                 <button class="btn btn-outline" onclick="AppStorage.manualSave()">💾 Сохранить</button>
@@ -59,16 +58,23 @@
 
         <main class="main-content">
             <div class="section-header">
-                <h3>Мои классы</h3>
+                <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                    <h3 style="margin:0;">Классы</h3>
+                    <div style="display:inline-flex; border:1px solid var(--border); border-radius:6px; overflow:hidden;">
+                        <button id="btn-scope-my" class="btn btn-primary" style="border:none; border-radius:0; padding:5px 11px; font-size:13px;" onclick="AppCore.setDashboardScope('my')">👤 Мои классы</button>
+                        <button id="btn-scope-all" class="btn btn-outline" style="border:none; border-radius:0; padding:5px 11px; font-size:13px;" onclick="AppCore.setDashboardScope('all')">🏫 Вся школа</button>
+                    </div>
+                </div>
                 <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                    <button class="btn btn-outline" onclick="AppCore.openRiskPassport()">🛡️ Паспорт группы риска</button>
                     <button class="btn btn-outline" onclick="AppClasses.importFromJournalsFolder()">📂 Загрузить из папки Журналы_классов</button>
                     <button class="btn btn-outline" onclick="AppStorage.importArchiveFolderAll()">📚 Архив прошлых лет (Excel)</button>
                     <button class="btn btn-outline" onclick="AppClasses.promoteAllClassesToNextYear()">🎓 Новый учебный год (перевод + архив)</button>
                     <button class="btn btn-primary" onclick="AppCore.promptNewClass()">+ Создать класс</button>
                 </div>
             </div>
-            <div id="classes-grid" class="classes-grid"></div>
-                        <div class="toolbar-row" style="margin-bottom:14px; justify-content:space-between; background:var(--card); padding:10px 14px; border:1px solid var(--border); border-radius:8px;">
+
+            <div class="toolbar-row" style="margin-bottom:14px; justify-content:space-between; background:var(--card); padding:10px 14px; border:1px solid var(--border); border-radius:8px;">
                 <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
                     <span style="font-size:13px; color:var(--muted); font-weight:600;">Параллель:</span>
                     <select id="filter-class-parallel" onchange="AppCore.renderDashboard()" style="padding:5px 10px; font-size:13px;">
@@ -98,6 +104,7 @@
                     </select>
                 </div>
             </div>
+            <div id="classes-grid" class="classes-grid"></div>
         </main>
     </div>
     <!-- ЭКРАН 3: РАБОТА С КЛАССОМ (5 ВКЛАДОК) -->
@@ -128,8 +135,9 @@
             <div id="tab-students" class="class-tab-pane active">
                 <div class="toolbar-row">
                     <button class="btn btn-primary" onclick="document.getElementById('modal-import').classList.add('open')">📥 Импорт списка (Excel / CSV)</button>
-                    <input type="text" id="manual-student-fio" placeholder="Фамилия Имя (добавить вручную)" style="width:280px;" onkeydown="if(event.key==='Enter') AppClasses.addStudentManual()">
+                    <input type="text" id="manual-student-fio" placeholder="Фамилия Имя (добавить вручную)" style="width:260px;" onkeydown="if(event.key==='Enter') AppClasses.addStudentManual()">
                     <button class="btn btn-success" onclick="AppClasses.addStudentManual()">+ Добавить</button>
+                    <button class="btn btn-outline" onclick="AppClasses.openSeatingModal()">🪑 Конструктор рассадки</button>
                     <label style="margin-left:auto; display:flex; align-items:center; gap:6px; font-size:13px; cursor:pointer;">
                         <input type="checkbox" id="toggle-archived" onchange="AppClasses.renderStudentsTable()"> Показать выбывших
                     </label>
@@ -140,7 +148,7 @@
                             <th style="width:45px;">№</th>
                             <th>Фамилия Имя (нажмите для открытия карты)</th>
                             <th style="width:70px; text-align:center;">Пол</th>
-                            <th style="width:140px;">Пометка</th>
+                            <th style="width:160px;">Пометка</th>
                             <th style="width:60px; text-align:center;"></th>
                         </tr>
                     </thead>
@@ -161,7 +169,6 @@
             <div id="tab-reports" class="class-tab-pane"></div>
         </main>
     </div>
-
     <!-- МОДАЛЬНОЕ ОКНО ИМПОРТА СПИСКА УЧЕНИКОВ -->
     <div id="modal-import" class="modal" onclick="if(event.target===this) this.classList.remove('open')">
         <div class="modal-content" style="width:540px; max-width:95vw; padding:18px;">
@@ -201,7 +208,17 @@
                         </select>
                     </label>
                 </div>
-                <label>Краткая пометка (например: ОВЗ, Группа риска, Староста):<input type="text" id="card-student-note" style="width:100%; margin-top:4px;"></label>
+                <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
+                    <label>Краткая пометка (ОВЗ, Староста и др.):<input type="text" id="card-student-note" style="width:100%; margin-top:4px;"></label>
+                    <label>Статус участия в диагностике:
+                        <select id="card-student-diag-status" style="width:100%; margin-top:4px;">
+                            <option value="">Участвует (в классе)</option>
+                            <option value="absent">⏳ Не пришёл (донесёт)</option>
+                            <option value="refusal">🚫 Отказ от диагностики</option>
+                            <option value="home">🏠 Надомное обучение</option>
+                        </select>
+                    </label>
+                </div>
                 <label>Психолого-педагогические заметки и динамика:<textarea id="card-student-history" rows="3" style="width:100%; margin-top:4px;"></textarea></label>
 
                 <!-- Блок архива диагностики за прошлые учебные годы -->
@@ -227,15 +244,16 @@
                     </div>
                 </div>
 
-                <button class="btn btn-success" style="margin-top:4px;" onclick="AppClasses.saveStudentCard()">💾 Сохранить карту ученика</button>
+                <div style="display:flex; gap:8px; margin-top:4px; flex-wrap:wrap;">
+                    <button class="btn btn-outline" style="flex:1;" onclick="AppClasses.openStudentMemo()">📋 Памятка для беседы</button>
+                    <button class="btn btn-success" style="flex:1;" onclick="AppClasses.saveStudentCard()">💾 Сохранить карту ученика</button>
+                </div>
             </div>
         </div>
     </div>
 
-    <script src="xlsx.full.min.js"></script>
     <script src="methods_db.js"></script>
     <script src="consultation_db.js"></script>
-    <script>window.SOCIOGRAF_OFFLINE_ONLY = true;</script>
     <script src="storage.js"></script>
     <script src="classes.js"></script>
     <script src="sociometry.js"></script>
@@ -244,7 +262,8 @@
     <script src="results_input.js"></script>
     <script src="cabinet.js"></script>
     <script src="reports.js"></script>
+    <script src="print_preview.js"></script>
     <script src="app.js"></script>
+
 </body>
 </html>
-
