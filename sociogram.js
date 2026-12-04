@@ -48,7 +48,6 @@ const AppSociogram = {
         if (label === 'Принимаемый') return 'accepted';
         return 'out';
     },
-
     computePositions(cls, students, stats, forceReset = false) {
         const cfg = AppSociometry.ensureConfig(cls);
         if (!cfg.positions) cfg.positions = {};
@@ -145,8 +144,9 @@ const AppSociogram = {
                         <button class="btn btn-outline" onclick="AppSociogram.setMode('graph')" style="${this.mode === 'graph' ? 'border-color:var(--primary); font-weight:700;' : ''}">🕸️ Свободный граф</button>
                         <button class="btn btn-outline" onclick="AppSociogram.autoSpread()">✨ Развести фигуры</button>
                         <button class="btn btn-outline" onclick="AppSociogram.resetLayout()">↺ Сбросить раскладку</button>
-                        <button class="btn btn-success" onclick="AppSociogram.printSVG()">🖨️ Печать А4</button>
-                        <button class="btn btn-primary" onclick="AppSociogram.exportSVG()">💾 Скачать SVG</button>
+                        <button class="btn btn-success" onclick="AppSociogram.openPreviewWithTable()">📝 Схема + Таблица (А4)</button>
+                        <button class="btn btn-outline" onclick="AppSociogram.printSVG()">🖨️ Только схема</button>
+                        <button class="btn btn-primary" onclick="AppSociogram.exportSVG()">💾 SVG</button>
                         <button class="close-btn" onclick="AppSociogram.close()" style="margin-left:8px;">✖</button>
                     </div>
                 </div>
@@ -314,7 +314,6 @@ const AppSociogram = {
                 if (tId === selId) connectedToSelected.add(fId);
             });
         }
-
         const rPad = cfg.nodeRadius + 4;
         const makeEdgeGeometry = (p1, p2, bendSign = 1) => {
             const dx = p2.x - p1.x;
@@ -343,6 +342,7 @@ const AppSociogram = {
             const qy = my + ny * curveOffset;
             return `M ${sx.toFixed(1)} ${sy.toFixed(1)} Q ${qx.toFixed(1)} ${qy.toFixed(1)} ${ex.toFixed(1)} ${ey.toFixed(1)}`;
         };
+
         const drawnMutual = new Set();
         edges.forEach((type, key) => {
             const [fromId, toId] = key.split('->');
@@ -583,6 +583,61 @@ const AppSociogram = {
                 }
             }
         };
+    },
+    openPreviewWithTable() {
+        const svgEl = document.getElementById('sociogram-svg');
+        const cls = AppClasses.getCurrentClass();
+        if (!svgEl || !cls || typeof AppPrintPreview === 'undefined') return;
+
+        const clone = svgEl.cloneNode(true);
+        clone.removeAttribute('width');
+        clone.removeAttribute('height');
+        clone.style.width = '100%';
+        clone.style.maxHeight = '145mm';
+        clone.style.height = 'auto';
+
+        const allStudents = (cls.students || []).filter(s => s.status === 'active');
+        const stats = AppSociometry.calculateStats(cls);
+        const profName = AppCore.getCurrentProfile()?.name || 'Педагог-психолог';
+
+        const rowsHtml = allStudents.map((st, idx) => {
+            const sObj = stats[st.id] || { statusLabel: '—', posTotal: 0, negTotal: 0, reasonsList: [] };
+            return `
+                <tr>
+                    <td align="center"><b>${idx + 1}</b></td>
+                    <td>${st.fio}</td>
+                    <td align="center">${sObj.statusLabel}</td>
+                    <td align="center">${sObj.posTotal} / ${sObj.negTotal}</td>
+                    <td style="font-size:9pt;">${sObj.reasonsList.join(', ') || '—'}</td>
+                </tr>`;
+        }).join('');
+
+        const html = `
+            <h2 style="text-align:center; margin:0 0 4px 0;">Социограмма и статусная структура ${cls.name} класса</h2>
+            <p style="text-align:center; margin:0 0 6px 0; font-size:10.5pt;">Дата: ${new Date().toLocaleDateString('ru-RU')} г. | Всего обучающихся: ${allStudents.length} чел.</p>
+            <div style="text-align:center; margin-bottom:8px;">${clone.outerHTML}</div>
+            <h4 style="margin:6px 0 4px 0;">Расшифровка номеров и социометрический статус обучающихся:</h4>
+            <table style="font-size:9.5pt;">
+                <thead>
+                    <tr>
+                        <th style="width:36px; text-align:center;">№</th>
+                        <th style="width:32%;">ФИО обучающегося</th>
+                        <th style="width:24%; text-align:center;">Социометрический статус</th>
+                        <th style="width:14%; text-align:center;">Выборы (+ / −)</th>
+                        <th>Примечание / Причины</th>
+                    </tr>
+                </thead>
+                <tbody>${rowsHtml}</tbody>
+            </table>
+            <p style="margin-top:12px; font-size:11pt;">Педагог-психолог: _____________________ / ${profName} /</p>
+        `;
+
+        AppPrintPreview.open({
+            title: `Социограмма и таблица — ${cls.name} класс`,
+            fileName: `Социограмма_и_таблица_${cls.name}`,
+            html: html,
+            orientation: 'portrait'
+        });
     },
 
     printSVG() {
