@@ -422,9 +422,9 @@ const AppClasses = {
     getDeskNote(cls, idA, idB, soc, stats) {
         if (!idA && !idB) return '';
         const reasons = [];
-        const fdA = idA && soc.choices?.[idA]?.frontDesk;
-        const fdB = idB && soc.choices?.[idB]?.frontDesk;
-        if (fdA || fdB) reasons.push('👓 1–2 парта (зрение)');
+        if ((idA && soc.choices?.[idA]?.frontDesk) || (idB && soc.choices?.[idB]?.frontDesk)) {
+            reasons.push('👓 1–2 парта (зрение)');
+        }
 
         if (idA && idB) {
             const posQs = (soc.questions || []).filter(q => q.type !== 'neg').map(q => q.id);
@@ -432,22 +432,27 @@ const AppClasses = {
             const cA = soc.choices?.[idA] || {};
             const cB = soc.choices?.[idB] || {};
             const hasNeg = negQs.some(qId => (cA[qId] || []).includes(idB) || (cB[qId] || []).includes(idA));
+
             if (hasNeg) {
-                reasons.push('⚠️ есть антипатия (лучше рассадить)');
+                reasons.push('⚠️ антипатия (лучше рассадить)');
             } else {
                 const aToB = posQs.some(qId => (cA[qId] || []).includes(idB));
                 const bToA = posQs.some(qId => (cB[qId] || []).includes(idA));
-                if (aToB && bToA) reasons.push('🤝 взаимный выбор');
-                else if (aToB || bToA) reasons.push('👍 односторонняя симпатия');
-
                 const stA = stats[idA]?.statusLabel || '';
                 const stB = stats[idB]?.statusLabel || '';
-                const isSupportA = stA.startsWith('Лидер') || stA === 'Популярный';
-                const isSupportB = stB.startsWith('Лидер') || stB === 'Популярный';
-                const isNeedA = stA === 'Изолированный' || stA === 'Отвергаемый';
-                const isNeedB = stB === 'Изолированный' || stB === 'Отвергаемый';
-                if ((isSupportA && isNeedB) || (isSupportB && isNeedA)) {
-                    reasons.push('🌱 поддержка в коллективе');
+                const isStarA = stA.startsWith('Лидер') || stA === 'Популярный';
+                const isStarB = stB.startsWith('Лидер') || stB === 'Популярный';
+                const isPeriphA = stA === 'Изолированный' || stA === 'Отвергаемый';
+                const isPeriphB = stB === 'Изолированный' || stB === 'Отвергаемый';
+
+                if ((isPeriphA && isStarB && aToB) || (isPeriphB && isStarA && bToA)) {
+                    reasons.push('🌟 запрос на принятие (тянется к лидеру)');
+                } else if ((isPeriphA && isStarB) || (isPeriphB && isStarA)) {
+                    reasons.push('🌱 наставничество (лидер + периферия)');
+                } else if (aToB && bToA) {
+                    reasons.push('💬 взаимные друзья (следить за тишиной)');
+                } else if (aToB || bToA) {
+                    reasons.push('👍 односторонняя симпатия (без болтовни)');
                 }
             }
         }
@@ -463,49 +468,61 @@ const AppClasses = {
         const mixGender = this.seatingMixGender;
 
         const soc = (typeof AppSociometry !== 'undefined') ? AppSociometry.ensureConfig(cls) : { choices: {}, questions: [] };
+        const stats = (typeof AppSociometry !== 'undefined') ? AppSociometry.calculateStats(cls) : {};
         const posQs = (soc.questions || []).filter(q => q.type !== 'neg').map(q => q.id);
         const negQs = (soc.questions || []).filter(q => q.type === 'neg').map(q => q.id);
 
-        const isFrontDesk = (stId) => Boolean(soc.choices?.[stId]?.frontDesk);
-        const hasNegBetween = (idA, idB) => {
-            const cA = soc.choices?.[idA] || {};
-            const cB = soc.choices?.[idB] || {};
-            return negQs.some(qId => (cA[qId] || []).includes(idB) || (cB[qId] || []).includes(idA));
+        const isFrontDesk = (id) => Boolean(soc.choices?.[id]?.frontDesk);
+        const hasNeg = (a, b) => negQs.some(q => (soc.choices?.[a]?.[q] || []).includes(b) || (soc.choices?.[b]?.[q] || []).includes(a));
+        const likes = (a, b) => posQs.some(q => (soc.choices?.[a]?.[q] || []).includes(b));
+        const isStar = (id) => {
+            const lbl = stats[id]?.statusLabel || '';
+            return lbl.startsWith('Лидер') || lbl === 'Популярный';
         };
-        const isMutualPos = (idA, idB) => {
-            const cA = soc.choices?.[idA] || {};
-            const cB = soc.choices?.[idB] || {};
-            return posQs.some(qId => (cA[qId] || []).includes(idB)) && posQs.some(qId => (cB[qId] || []).includes(idA));
+        const isPeriph = (id) => {
+            const lbl = stats[id]?.statusLabel || '';
+            return lbl === 'Изолированный' || lbl === 'Отвергаемый';
         };
 
-        const pool = [...active].sort((a, b) => (isFrontDesk(b.id) ? 1 : 0) - (isFrontDesk(a.id) ? 1 : 0));
+        const scorePair = (stA, stB) => {
+            if (hasNeg(stA.id, stB.id)) return -1000;
+            let pts = 0;
+            const aLikesB = likes(stA.id, stB.id);
+            const bLikesA = likes(stB.id, stA.id);
+            if ((isPeriph(stA.id) && isStar(stB.id) && aLikesB) || (isPeriph(stB.id) && isStar(stA.id) && bLikesA)) pts += 120;
+            else if ((isPeriph(stA.id) && isStar(stB.id)) || (isPeriph(stB.id) && isStar(stA.id))) pts += 85;
+            else if ((isPeriph(stA.id) && !isPeriph(stB.id)) || (isPeriph(stB.id) && !isPeriph(stA.id))) pts += 50;
+
+            if (aLikesB && bLikesA) pts -= 45;
+            else if (aLikesB || bLikesA) pts += 35;
+
+            if (isFrontDesk(stA.id) && isFrontDesk(stB.id)) pts += 30;
+            if (mixGender && stA.gender !== stB.gender) pts += 15;
+            return pts;
+        };
+
+        const pool = [...active].sort((a, b) => {
+            const pDiff = (isPeriph(b.id) ? 1 : 0) - (isPeriph(a.id) ? 1 : 0);
+            if (pDiff !== 0) return pDiff;
+            return (isFrontDesk(b.id) ? 1 : 0) - (isFrontDesk(a.id) ? 1 : 0);
+        });
+
         const used = new Set();
         const pairs = [];
-
         pool.forEach(st => {
             if (used.has(st.id)) return;
             used.add(st.id);
-            const candidates = pool.filter(other => !used.has(other.id) && !hasNegBetween(st.id, other.id));
-            candidates.sort((a, b) => {
-                const mutDiff = (isMutualPos(st.id, b.id) ? 1 : 0) - (isMutualPos(st.id, a.id) ? 1 : 0);
-                if (mutDiff !== 0) return mutDiff;
-                const fdDiff = (isFrontDesk(b.id) ? 1 : 0) - (isFrontDesk(a.id) ? 1 : 0);
-                if (fdDiff !== 0) return fdDiff;
-                if (mixGender) {
-                    const gDiff = (b.gender !== st.gender ? 1 : 0) - (a.gender !== st.gender ? 1 : 0);
-                    if (gDiff !== 0) return gDiff;
-                }
-                return 0;
-            });
-            const partner = candidates.at(0) || pool.find(other => !used.has(other.id)) || null;
+            const cands = pool.filter(o => !used.has(o.id) && !hasNeg(st.id, o.id));
+            cands.sort((a, b) => scorePair(st, b) - scorePair(st, a));
+            const partner = cands.at(0) || pool.find(o => !used.has(o.id)) || null;
             if (partner) used.add(partner.id);
             pairs.push([st.id, partner ? partner.id : null]);
         });
 
         pairs.sort((pA, pB) => {
-            const frontA = (pA[0] && isFrontDesk(pA[0])) || (pA[1] && isFrontDesk(pA[1])) ? 1 : 0;
-            const frontB = (pB[0] && isFrontDesk(pB[0])) || (pB[1] && isFrontDesk(pB[1])) ? 1 : 0;
-            return frontB - frontA;
+            const fA = (pA[0] && isFrontDesk(pA[0])) || (pA[1] && isFrontDesk(pA[1])) ? 1 : 0;
+            const fB = (pB[0] && isFrontDesk(pB[0])) || (pB[1] && isFrontDesk(pB[1])) ? 1 : 0;
+            return fB - fA;
         });
 
         const slots = new Array(totalSlots).fill(null);
@@ -524,7 +541,6 @@ const AppClasses = {
         AppCore.triggerDataChange();
         if (rerender) this.renderSeatingModal();
     },
-
     clickSeatSlot(slotIdx) {
         const cls = this.getCurrentClass();
         if (!cls || !Array.isArray(cls.seatingPlan)) return;
@@ -540,6 +556,7 @@ const AppClasses = {
         }
         this.renderSeatingModal();
     },
+
     renderSeatingModal() {
         const cls = this.getCurrentClass();
         if (!cls) return;
@@ -592,14 +609,14 @@ const AppClasses = {
                 </div>
                 <div class="toolbar-row" style="justify-content:space-between; margin-bottom:12px; background:var(--bg); padding:8px 12px; border-radius:8px;">
                     <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
-                        <button class="btn btn-primary" style="padding:5px 12px; font-size:13px;" onclick="AppClasses.autoGenerateSeating(true)">✨ Авторассадка по социометрии</button>
+                        <button class="btn btn-primary" style="padding:5px 12px; font-size:13px;" onclick="AppClasses.autoGenerateSeating(true)">✨ Авторассадка на сплочение</button>
                         <label style="font-size:13px; cursor:pointer;"><input type="checkbox" ${this.seatingMixGender ? 'checked' : ''} onchange="AppClasses.seatingMixGender=this.checked; AppClasses.autoGenerateSeating(true);"> Чередовать М и Ж</label>
                     </div>
                     <button class="btn btn-success" style="padding:5px 12px; font-size:13px;" onclick="AppClasses.printSeatingA4()">📝 Предпросмотр / Печать схемы А4</button>
                 </div>
                 <div style="text-align:center; background:var(--primary); color:#fff; padding:5px; border-radius:6px; font-weight:700; font-size:13px; margin-bottom:12px;">ШКОЛЬНАЯ ДОСКА И СТОЛ УЧИТЕЛЯ</div>
                 <div style="display:grid; grid-template-columns:repeat(3, 1fr); gap:14px;">${rowsHtml}</div>
-                <div style="font-size:12px; color:var(--muted); margin-top:10px;">💡 Кликните на одного ученика, затем на другого — они поменяются местами. Под партами показаны психолого-педагогические обоснования по данным социометрии.</div>
+                <div style="font-size:12px; color:var(--muted); margin-top:10px;">💡 Алгоритм соединяет изолированных/отвергаемых ребят с лидерами, к которым они тянутся, разводит взаимных друзей от болтовни на уроке и учитывает 1–2 парту. Клик по двум ученикам меняет их местами.</div>
             </div>`;
         document.body.appendChild(modal);
     },
@@ -633,7 +650,7 @@ const AppClasses = {
         }
 
         const html = `
-            <h2 style="text-align:center; margin:0 0 6px 0;">Схема рассадки обучающихся ${cls.name} класса</h2>
+            <h2 style="text-align:center; margin:0 0 6px 0;">Схема рассадки обучающихся ${cls.name} класса (на сплочение коллектива)</h2>
             <p style="text-align:center; margin:0 0 8px 0; font-size:10.5pt;">Дата составления: ${new Date().toLocaleDateString('ru-RU')} г.</p>
             <div style="border:2px solid #000; text-align:center; font-weight:bold; padding:5px; margin-bottom:8px; background:#f1f5f9;">ШКОЛЬНАЯ ДОСКА И РАБОЧЕЕ МЕСТО УЧИТЕЛЯ</div>
             <table>
@@ -647,16 +664,17 @@ const AppClasses = {
                 </thead>
                 <tbody>${bodyRows}</tbody>
             </table>
-            ${notesList.length ? `<h4 style="margin:10px 0 4px 0;">Психолого-педагогическое обоснование рассадки:</h4><ul style="margin:0; font-size:10pt;">${notesList.join('')}</ul>` : ''}
+            ${notesList.length ? `<h4 style="margin:10px 0 4px 0;">Психолого-педагогическая записка для классного руководителя:</h4><ul style="margin:0; font-size:10pt;">${notesList.join('')}</ul>` : ''}
         `;
 
         AppPrintPreview.open({
-            title: `Схема рассадки — ${cls.name} класс`,
+            title: `Схема рассадки на сплочение — ${cls.name} класс`,
             fileName: `Рассадка_${cls.name}`,
             html: html,
             orientation: 'landscape'
         });
     },
+
     async importFromJournalsFolder() {
         const sharedClasses = AppCore.getSharedClasses();
 
