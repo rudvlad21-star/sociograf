@@ -524,7 +524,7 @@ const AppCabinet = {
     },
     renderKrzTab(prof, krzList) {
         const dayNames = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт'];
-        const jsDay = new Date().getDay(); // 1..5 = Пн..Пт
+        const jsDay = new Date().getDay();
         const todayIdx = jsDay >= 1 && jsDay <= 5 ? jsDay - 1 : -1;
 
         return `
@@ -717,24 +717,6 @@ const AppCabinet = {
         });
         AppCore.triggerDataChange();
         this.open();
-        alert(`Занятие с учеником ${item.fio} зафиксировано как проведённое на ${this.formatDateRu(todayIso)}!`);
-    },
-
-        events.push({
-            id: 'ev_' + Date.now(),
-            kind: 'individual',
-            date: todayIso,
-            time: timeStr || '12:00',
-            classId: item.classId,
-            studentId: item.studentId,
-            initiator: 'Коррекционно-развивающее занятие (КРЗ)',
-            reasonId: 'free_consult',
-            title: `${item.fio} (КРЗ)`,
-            notes: `Проведено плановое коррекционно-развивающее занятие (${item.note || 'по графику'}).`,
-            completed: true,
-            showGuide: false
-        });
-        AppCore.triggerDataChange();
         alert(`Занятие с учеником ${item.fio} зафиксировано как проведённое на ${this.formatDateRu(todayIso)}!`);
     },
 
