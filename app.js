@@ -5,6 +5,8 @@ const AppCore = {
     data: {
         profiles: [],
         sharedClasses: [],
+        riskManual: [],
+        riskExcludedAuto: [],
         lastPromotedYear: ''
     },
 
@@ -15,6 +17,7 @@ const AppCore = {
             autosaveMode: '5',
             nameOrder: 'fam_short_name',
             nameShortLen: 1,
+            hintsEnabled: true,
             dismissedHints: []
         };
     },
@@ -37,6 +40,8 @@ const AppCore = {
                 const parsed = JSON.parse(raw);
                 if (parsed && Array.isArray(parsed.profiles)) this.data.profiles = parsed.profiles;
                 if (parsed && Array.isArray(parsed.sharedClasses)) this.data.sharedClasses = parsed.sharedClasses;
+                if (parsed && Array.isArray(parsed.riskManual)) this.data.riskManual = parsed.riskManual;
+                if (parsed && Array.isArray(parsed.riskExcludedAuto)) this.data.riskExcludedAuto = parsed.riskExcludedAuto;
                 if (parsed && parsed.lastPromotedYear) this.data.lastPromotedYear = parsed.lastPromotedYear;
             }
         } catch (e) {
@@ -46,17 +51,19 @@ const AppCore = {
 
     migrateSharedClasses() {
         if (!Array.isArray(this.data.sharedClasses)) this.data.sharedClasses = [];
+        if (!Array.isArray(this.data.riskManual)) this.data.riskManual = [];
+        if (!Array.isArray(this.data.riskExcludedAuto)) this.data.riskExcludedAuto = [];
         let changed = false;
 
         (this.data.profiles || []).forEach(prof => {
             if (!prof.settings || !prof.settings.fontScale) {
                 prof.settings = { ...this.getDefaultProfileSettings(), ...(prof.settings || {}) };
             }
+            if (prof.settings.hintsEnabled === undefined) prof.settings.hintsEnabled = true;
             if (!Array.isArray(prof.hiddenMethodIds)) prof.hiddenMethodIds = [];
             if (!Array.isArray(prof.customMethods)) prof.customMethods = [];
             if (!Array.isArray(prof.pinnedClassIds)) prof.pinnedClassIds = [];
             if (!prof.methodOverrides) prof.methodOverrides = {};
-
             if (Array.isArray(prof.classes) && prof.classes.length > 0) {
                 prof.classes.forEach(oldCls => {
                     const normName = String(oldCls.name || '').replace(/\s+/g, '').toUpperCase();
@@ -89,6 +96,7 @@ const AppCore = {
         if (!Array.isArray(this.data.sharedClasses)) this.data.sharedClasses = [];
         return this.data.sharedClasses;
     },
+
     saveLocal() {
         try {
             localStorage.setItem(this.storageKey, JSON.stringify(this.data));
@@ -124,11 +132,11 @@ const AppCore = {
             if (!prof.settings || !prof.settings.fontScale) {
                 prof.settings = { ...this.getDefaultProfileSettings(), ...(prof.settings || {}) };
             }
+            if (prof.settings.hintsEnabled === undefined) prof.settings.hintsEnabled = true;
             return prof.settings;
         }
         return this.getDefaultProfileSettings();
     },
-
     formatStudentName(fio) {
         const parts = (fio || '').trim().split(/\s+/).filter(Boolean);
         if (parts.length === 0) return '';
@@ -189,7 +197,8 @@ const AppCore = {
             hiddenMethodIds: [],
             pinnedClassIds: [],
             methodOverrides: {},
-            cabinetEvents: []
+            cabinetEvents: [],
+            krzSchedule: []
         };
 
         this.data.profiles.push(newProf);
@@ -337,6 +346,14 @@ const AppCore = {
             return sortOrder === 'desc' ? -cmp : cmp;
         });
 
+        const hintBox = document.getElementById('dashboard-hint-slot') || (() => {
+            const d = document.createElement('div');
+            d.id = 'dashboard-hint-slot';
+            grid.parentNode.insertBefore(d, grid);
+            return d;
+        })();
+        hintBox.innerHTML = this.renderHint('dash_main', 'Нажмите <b>☆</b> на карточке класса, чтобы закрепить его в «Мои классы». В <b>«🛡️ Паспорте группы риска»</b> можно редактировать список, добавлять детей вручную и выводить на А4.');
+
         if (displayClasses.length === 0) {
             if (this.dashboardScope === 'my') {
                 grid.innerHTML = `<div style="grid-column:1/-1; color:var(--muted); padding:24px; text-align:center;">
@@ -367,8 +384,7 @@ const AppCore = {
             `;
         }).join('');
     },
-    openRiskPassport() {
-        if (typeof AppPrintPreview === 'undefined') return;
+    collectRiskData() {
         const prof = this.getCurrentProfile();
         const pinnedIds = prof?.pinnedClassIds || [];
         const allClasses = [...this.getSharedClasses()].sort((a, b) =>
@@ -379,7 +395,28 @@ const AppCore = {
             : allClasses;
 
         const allMethods = typeof AppMethods !== 'undefined' ? AppMethods.getAllMethods() : [];
-        const rows = [];
+        const excludedSet = new Set(this.data.riskExcludedAuto || []);
+        const manualList = this.data.riskManual || [];
+        const manualIds = new Set(manualList.map(m => m.studentId));
+
+        const sustainable = [];
+        const observation = [];
+
+        manualList.forEach(item => {
+            const cls = allClasses.find(c => (c.students || []).some(s => s.id === item.studentId));
+            const st = cls ? cls.students.find(s => s.id === item.studentId) : null;
+            if (!cls || !st || st.status !== 'active') return;
+            if (this.dashboardScope === 'my' && pinnedIds.length > 0 && !pinnedIds.includes(cls.id)) return;
+            sustainable.push({
+                studentId: st.id,
+                clsId: cls.id,
+                clsName: cls.name,
+                fio: st.fio,
+                source: 'manual',
+                reason: item.reason || 'Добавлен специалистом',
+                plan: item.plan || ''
+            });
+        });
 
         scopeClasses.forEach(cls => {
             const active = (cls.students || []).filter(s => s.status === 'active');
@@ -387,6 +424,10 @@ const AppCore = {
 
             active.forEach(st => {
                 if (st.diagStatus === 'refusal' || st.diagStatus === 'home') return;
+                if (manualIds.has(st.id)) return;
+
+                let totalCompleted = 0;
+                let riskCount = 0;
                 const triggers = [];
 
                 const mIds = cls.selectedMethods || cls.assignedMethods || [];
@@ -395,52 +436,237 @@ const AppCore = {
                     const raw = cls.methodResults?.[mId]?.[st.id];
                     if (!m || !raw || typeof AppReports === 'undefined') return;
                     const res = AppReports.evalStudentMethod(m, raw, cls.name);
-                    if (res && res.risk) {
-                        triggers.push(`${m.title.split('(').at(0).trim()}: ${res.label} (${res.score} б.)`);
+                    if (res) {
+                        totalCompleted++;
+                        if (res.risk) {
+                            riskCount++;
+                            triggers.push(`${m.title.split('(').at(0).trim()}: ${res.label} (${res.score} б.)`);
+                        }
                     }
                 });
 
                 const sObj = socioStats[st.id];
-                if (sObj && sObj.statusLabel === 'Отвергаемый') {
-                    const rNote = sObj.reasonsList.length ? ` (${sObj.reasonsList.join(', ')})` : '';
-                    triggers.push(`Социометрия: Отвергаемый (−:${sObj.negTotal})${rNote}`);
+                if (sObj && (sObj.posTotal > 0 || sObj.negTotal > 0)) {
+                    totalCompleted++;
+                    if (sObj.statusLabel === 'Отвергаемый') {
+                        riskCount++;
+                        const rNote = sObj.reasonsList.length ? ` (${sObj.reasonsList.join(', ')})` : '';
+                        triggers.push(`Социометрия: Отвергаемый (−:${sObj.negTotal})${rNote}`);
+                    }
                 }
 
-                if (triggers.length > 0) {
-                    rows.push({
-                        clsName: cls.name,
-                        fio: st.fio,
-                        note: st.note || '—',
-                        triggers: triggers.join('; ')
-                    });
-                }
+                if (riskCount === 0) return;
+
+                const isSustained = !excludedSet.has(st.id) && (riskCount === totalCompleted || riskCount > totalCompleted / 2);
+                const entry = {
+                    studentId: st.id,
+                    clsId: cls.id,
+                    clsName: cls.name,
+                    fio: st.fio,
+                    source: 'auto',
+                    ratioText: `${riskCount} из ${totalCompleted}`,
+                    reason: triggers.join('; '),
+                    plan: ''
+                };
+
+                if (isSustained) sustainable.push(entry);
+                else observation.push(entry);
             });
         });
 
+        return { sustainable, observation };
+    },
+    openRiskPassport() {
+        document.querySelectorAll('#modal-risk-passport').forEach(el => el.remove());
+        const { sustainable, observation } = this.collectRiskData();
+
+        const modal = document.createElement('div');
+        modal.id = 'modal-risk-passport';
+        modal.className = 'modal open';
+        modal.onclick = (e) => { if (e.target === modal) modal.remove(); };
+
+        modal.innerHTML = `
+            <div class="modal-content" style="width:1040px; max-width:97vw; max-height:92vh; display:flex; flex-direction:column; padding:18px;">
+                <div class="modal-header" style="margin-bottom:10px;">
+                    <h3>🛡️ Интерактивный паспорт группы риска</h3>
+                    <div style="display:flex; gap:8px; align-items:center;">
+                        <button class="btn btn-success" style="padding:6px 12px; font-size:13px;" onclick="AppCore.printRiskPassportA4()">📝 Предпросмотр / Печать А4</button>
+                        <button class="close-btn" onclick="document.getElementById('modal-risk-passport').remove()">✖</button>
+                    </div>
+                </div>
+
+                <div style="overflow-y:auto; flex:1; display:flex; flex-direction:column; gap:12px;">
+                    <div style="background:var(--bg); border:1px solid var(--border); border-radius:8px; padding:10px; position:relative;">
+                        <div style="font-weight:600; font-size:13px; margin-bottom:6px;">➕ Добавить ученика в группу риска вручную:</div>
+                        <div style="display:grid; grid-template-columns: 240px 1fr 1fr auto; gap:8px; align-items:center;">
+                            <div style="position:relative;">
+                                <input type="text" id="risk-add-search" placeholder="🔍 Начните вводить ФИО..." oninput="AppCore.searchStudentForRisk(this.value)" style="width:100%; font-size:13px; padding:6px 8px;">
+                                <input type="hidden" id="risk-add-stid">
+                                <div id="risk-add-dropdown" style="display:none; position:absolute; left:0; top:34px; width:300px; max-height:200px; overflow-y:auto; background:var(--card); border:1.5px solid var(--primary); border-radius:6px; z-index:99; box-shadow:0 6px 16px rgba(0,0,0,0.15);"></div>
+                            </div>
+                            <input type="text" id="risk-add-reason" placeholder="Основание (ВШУ, СОП, кризис, адаптация...)" style="font-size:13px; padding:6px 8px;">
+                            <input type="text" id="risk-add-plan" placeholder="План сопровождения / заметка" style="font-size:13px; padding:6px 8px;">
+                            <button class="btn btn-primary" style="padding:6px 12px; font-size:13px;" onclick="AppCore.addManualRiskStudent()">+ В список</button>
+                        </div>
+                    </div>
+
+                    <div>
+                        <h4 style="margin:0 0 6px 0;">🔴 Основной состав группы риска (${sustainable.length} чел. — устойчивый риск &gt; 50% методик или добавлены вручную):</h4>
+                        <table class="data-table" style="margin-top:0; font-size:13px;">
+                            <thead>
+                                <tr>
+                                    <th style="width:36px;">№</th>
+                                    <th style="width:65px;">Класс</th>
+                                    <th style="width:22%;">ФИО ученика</th>
+                                    <th>Основание / Сработавшие методики (можно править)</th>
+                                    <th style="width:24%;">Сопровождение (можно править)</th>
+                                    <th style="width:70px; text-align:center;">Действие</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                ${sustainable.length ? sustainable.map((r, i) => `
+                                    <tr style="cursor:default;">
+                                        <td>${i + 1}</td>
+                                        <td><b>${r.clsName}</b></td>
+                                        <td><b>${r.fio}</b><br><span style="font-size:11px; color:var(--muted);">${r.source === 'manual' ? '✍️ Вручную' : `📊 Авто (${r.ratioText})`}</span></td>
+                                        <td><input type="text" value="${r.reason.replace(/"/g, '&quot;')}" onchange="AppCore.editRiskField('${r.studentId}', '${r.source}', 'reason', this.value)" style="width:100%; font-size:12.5px; padding:4px 6px;"></td>
+                                        <td><input type="text" value="${(r.plan || '').replace(/"/g, '&quot;')}" placeholder="Меры сопровождения..." onchange="AppCore.editRiskField('${r.studentId}', '${r.source}', 'plan', this.value)" style="width:100%; font-size:12.5px; padding:4px 6px;"></td>
+                                        <td style="text-align:center;">
+                                            <button class="close-btn" style="font-size:13px;" onclick="AppCore.removeFromRisk('${r.studentId}', '${r.source}')" title="Убрать из основного списка">✖</button>
+                                        </td>
+                                    </tr>`).join('') : '<tr><td colspan="6" style="text-align:center; color:var(--muted); padding:14px;">В основном списке группы риска пока никого нет.</td></tr>'}
+                            </tbody>
+                        </table>
+                    </div>
+
+                    <div style="border-top:1px solid var(--border); padding-top:10px;">
+                        <h4 style="margin:0 0 6px 0; color:var(--muted);">🟡 Зона наблюдения (${observation.length} чел. — единичные срабатывания ≤ 50% методик, не входят в печатный паспорт):</h4>
+                        ${observation.length ? `
+                            <table class="data-table" style="margin-top:0; font-size:12.5px;">
+                                <tbody>
+                                    ${observation.map(o => `
+                                        <tr style="cursor:default;">
+                                            <td style="width:65px;"><b>${o.clsName}</b></td>
+                                            <td style="width:24%;"><b>${o.fio}</b> (${o.ratioText})</td>
+                                            <td>${o.reason}</td>
+                                            <td style="width:165px; text-align:right;">
+                                                <button class="btn btn-outline" style="padding:3px 8px; font-size:11.5px;" onclick="AppCore.promoteObservationToRisk('${o.studentId}')">⬆️ В группу риска</button>
+                                            </td>
+                                        </tr>`).join('')}
+                                </tbody>
+                            </table>` : '<div style="font-size:12.5px; color:var(--muted);">Единичных срабатываний в зоне наблюдения нет.</div>'}
+                    </div>
+                </div>
+            </div>`;
+        document.body.appendChild(modal);
+    },
+    searchStudentForRisk(query) {
+        const drop = document.getElementById('risk-add-dropdown');
+        if (!drop) return;
+        const q = (query || '').trim().toLowerCase();
+        if (q.length < 2) { drop.style.display = 'none'; return; }
+
+        const matches = [];
+        this.getSharedClasses().forEach(cls => {
+            (cls.students || []).filter(s => s.status === 'active').forEach(st => {
+                if (st.fio.toLowerCase().includes(q)) matches.push({ stId: st.id, fio: st.fio, clsName: cls.name });
+            });
+        });
+
+        drop.innerHTML = matches.length
+            ? matches.slice(0, 12).map(m => `<div onclick="AppCore.pickStudentForRisk('${m.stId}', '${m.fio.replace(/'/g, "\\'")} (${m.clsName})')" style="padding:6px 10px; cursor:pointer; border-bottom:1px solid var(--border); font-size:12.5px;"><b>${m.fio}</b> <span class="badge">${m.clsName}</span></div>`).join('')
+            : '<div style="padding:8px; font-size:12px; color:var(--muted);">Не найдено</div>';
+        drop.style.display = 'block';
+    },
+
+    pickStudentForRisk(stId, label) {
+        document.getElementById('risk-add-stid').value = stId;
+        document.getElementById('risk-add-search').value = label;
+        document.getElementById('risk-add-dropdown').style.display = 'none';
+    },
+
+    addManualRiskStudent() {
+        const stId = document.getElementById('risk-add-stid')?.value;
+        if (!stId) return alert("Выберите ученика из выпадающего списка при поиске по ФИО!");
+        const reason = (document.getElementById('risk-add-reason')?.value || '').trim() || 'Включён специалистом';
+        const plan = (document.getElementById('risk-add-plan')?.value || '').trim();
+
+        if (!Array.isArray(this.data.riskManual)) this.data.riskManual = [];
+        const existing = this.data.riskManual.find(x => x.studentId === stId);
+        if (existing) {
+            existing.reason = reason;
+            existing.plan = plan;
+        } else {
+            this.data.riskManual.push({ studentId: stId, reason, plan });
+        }
+        this.data.riskExcludedAuto = (this.data.riskExcludedAuto || []).filter(id => id !== stId);
+        this.triggerDataChange();
+        this.openRiskPassport();
+    },
+
+    editRiskField(stId, source, field, val) {
+        if (!Array.isArray(this.data.riskManual)) this.data.riskManual = [];
+        let item = this.data.riskManual.find(x => x.studentId === stId);
+        if (!item) {
+            const { sustainable } = this.collectRiskData();
+            const found = sustainable.find(x => x.studentId === stId);
+            item = { studentId: stId, reason: found?.reason || '', plan: found?.plan || '' };
+            this.data.riskManual.push(item);
+        }
+        item[field] = val.trim();
+        this.triggerDataChange();
+    },
+
+    removeFromRisk(stId, source) {
+        this.data.riskManual = (this.data.riskManual || []).filter(x => x.studentId !== stId);
+        if (source === 'auto') {
+            if (!Array.isArray(this.data.riskExcludedAuto)) this.data.riskExcludedAuto = [];
+            if (!this.data.riskExcludedAuto.includes(stId)) this.data.riskExcludedAuto.push(stId);
+        }
+        this.triggerDataChange();
+        this.openRiskPassport();
+    },
+
+    promoteObservationToRisk(stId) {
+        const { observation } = this.collectRiskData();
+        const found = observation.find(x => x.studentId === stId);
+        if (!Array.isArray(this.data.riskManual)) this.data.riskManual = [];
+        this.data.riskManual.push({ studentId: stId, reason: found?.reason || 'Переведён из зоны наблюдения', plan: '' });
+        this.data.riskExcludedAuto = (this.data.riskExcludedAuto || []).filter(id => id !== stId);
+        this.triggerDataChange();
+        this.openRiskPassport();
+    },
+
+    printRiskPassportA4() {
+        if (typeof AppPrintPreview === 'undefined') return;
+        const prof = this.getCurrentProfile();
+        const pinnedIds = prof?.pinnedClassIds || [];
+        const { sustainable } = this.collectRiskData();
         const scopeTitle = (this.dashboardScope === 'my' && pinnedIds.length > 0) ? 'закреплённым классам' : 'образовательному учреждению';
         const profName = prof?.name || 'Педагог-психолог';
+
         const html = `
             <h2 style="text-align:center; margin:0 0 6px 0;">Паспорт группы повышенного психолого-педагогического внимания</h2>
-            <p style="text-align:center; margin:0 0 10px 0; font-size:11pt;">Охват: по ${scopeTitle} | Дата: ${new Date().toLocaleDateString('ru-RU')} г. | Выявлено обучающихся: <b>${rows.length}</b> чел.</p>
+            <p style="text-align:center; margin:0 0 10px 0; font-size:11pt;">Охват: по ${scopeTitle} | Дата: ${new Date().toLocaleDateString('ru-RU')} г. | Численность: <b>${sustainable.length}</b> чел.</p>
             <table>
                 <thead>
                     <tr>
                         <th style="width:36px; text-align:center;">№</th>
                         <th style="width:65px; text-align:center;">Класс</th>
-                        <th style="width:26%;">ФИО обучающегося</th>
-                        <th>Выявленные показатели риска (методики / социометрия)</th>
-                        <th style="width:16%;">Пометка</th>
+                        <th style="width:24%;">ФИО обучающегося</th>
+                        <th>Основание включения (результаты диагностики / учёт)</th>
+                        <th style="width:24%;">Меры психолого-педагогического сопровождения</th>
                     </tr>
                 </thead>
                 <tbody>
-                    ${rows.length ? rows.map((r, i) => `
+                    ${sustainable.length ? sustainable.map((r, i) => `
                         <tr>
                             <td align="center">${i + 1}</td>
                             <td align="center"><b>${r.clsName}</b></td>
                             <td><b>${r.fio}</b></td>
-                            <td>${r.triggers}</td>
-                            <td>${r.note}</td>
-                        </tr>`).join('') : '<tr><td colspan="5" align="center">Обучающихся с показателями риска не выявлено.</td></tr>'}
+                            <td>${r.reason}</td>
+                            <td>${r.plan || '—'}</td>
+                        </tr>`).join('') : '<tr><td colspan="5" align="center">Обучающихся в группе риска не зафиксировано.</td></tr>'}
                 </tbody>
             </table>
             <p style="margin-top:16px; font-size:11pt;">Педагог-психолог: _____________________ / ${profName} /</p>
@@ -453,7 +679,6 @@ const AppCore = {
             orientation: 'portrait'
         });
     },
-
     handleGlobalSearch(query) {
         const box = document.getElementById('global-search-results');
         if (!box) return;
@@ -498,12 +723,16 @@ const AppCore = {
 
     renderHint(hintId, text) {
         const s = this.getCurrentSettings();
+        if (s.hintsEnabled === false) return '';
         const dismissed = s.dismissedHints || [];
         if (dismissed.includes(hintId)) return '';
         return `
-            <div style="background:rgba(37,99,235,0.08); border:1px solid rgba(37,99,235,0.25); border-radius:8px; padding:8px 12px; margin-bottom:12px; display:flex; justify-content:space-between; align-items:center; gap:10px; font-size:13px;">
+            <div style="background:rgba(37,99,235,0.07); border:1px solid rgba(37,99,235,0.22); border-radius:8px; padding:7px 12px; margin-bottom:12px; display:flex; justify-content:space-between; align-items:center; gap:10px; font-size:13px;">
                 <span>💡 ${text}</span>
-                <button class="close-btn" style="font-size:12px; padding:2px 6px;" onclick="AppCore.dismissHint('${hintId}')" title="Скрыть подсказку">✖</button>
+                <div style="display:flex; gap:6px; align-items:center; flex-shrink:0;">
+                    <button class="btn btn-outline" style="padding:2px 7px; font-size:11px;" onclick="AppCore.toggleAllHints(false)" title="Скрыть все подсказки в приложении">Откл. все</button>
+                    <button class="close-btn" style="font-size:12px; padding:2px 6px;" onclick="AppCore.dismissHint('${hintId}')" title="Скрыть эту подсказку">✖</button>
+                </div>
             </div>`;
     },
 
@@ -512,18 +741,36 @@ const AppCore = {
         if (!Array.isArray(s.dismissedHints)) s.dismissedHints = [];
         if (!s.dismissedHints.includes(hintId)) {
             s.dismissedHints.push(hintId);
-            this.saveLocal();
+            this.triggerDataChange();
         }
-        if (typeof AppMethods !== 'undefined' && document.getElementById('tab-methods')?.classList.contains('active')) AppMethods.render();
-        if (typeof AppSociometry !== 'undefined' && document.getElementById('tab-sociometry')?.classList.contains('active')) AppSociometry.render();
+        this.refreshVisibleHints();
+    },
+
+    toggleAllHints(enabled) {
+        const s = this.getCurrentSettings();
+        s.hintsEnabled = Boolean(enabled);
+        this.triggerDataChange();
+        this.refreshVisibleHints();
     },
 
     resetHints() {
         const s = this.getCurrentSettings();
+        s.hintsEnabled = true;
         s.dismissedHints = [];
-        this.saveLocal();
-        alert("Все подсказки снова включены!");
+        this.triggerDataChange();
+        this.refreshVisibleHints();
+        alert("Все подсказки по приложению восстановлены!");
     },
+
+    refreshVisibleHints() {
+        if (document.getElementById('screen-dashboard')?.classList.contains('active')) this.renderDashboard();
+        if (document.getElementById('screen-class')?.classList.contains('active')) {
+            const activeTab = document.querySelector('.class-tab-pane.active');
+            if (activeTab && typeof AppClasses !== 'undefined') AppClasses.switchTab(activeTab.id);
+        }
+        if (document.getElementById('modal-cabinet') && typeof AppCabinet !== 'undefined') AppCabinet.render();
+    },
+
     applySettings() {
         const s = this.getCurrentSettings();
         document.body.classList.remove('dark-theme', 'soft-gray-theme', 'gray-theme', 'mint-theme', 'cream-theme', 'pink-theme');
@@ -654,10 +901,15 @@ const AppCore = {
                             <option value="manual" ${s.autosaveMode === 'manual' ? 'selected' : ''}>✋ Только вручную (по кнопке Сохранить)</option>
                         </select>
                     </label>
+                    <div style="background:var(--bg); border:1px solid var(--border); border-radius:8px; padding:10px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+                        <label style="cursor:pointer; font-weight:600; display:flex; align-items:center; gap:6px;">
+                            <input type="checkbox" ${s.hintsEnabled !== false ? 'checked' : ''} onchange="AppCore.toggleAllHints(this.checked); AppCore.toggleSettingsModal(true);"> 💡 Показывать подсказки по разделам
+                        </label>
+                        <button class="btn btn-outline" style="padding:4px 10px; font-size:12px;" onclick="AppCore.resetHints()">↺ Восстановить скрытые</button>
+                    </div>
                     <div style="border-top:1px solid var(--border); padding-top:10px; display:flex; gap:8px; flex-wrap:wrap;">
                         <button class="btn btn-primary" style="flex:1;" onclick="AppStorage.openSnapshotsModal()">⏪ Почасовые резервы (7 дней)</button>
                         <button class="btn btn-outline" onclick="AppStorage.createBackup()">💾 Скачать (.json)</button>
-                        <button class="btn btn-outline" onclick="AppCore.resetHints()">💡 Подсказки</button>
                     </div>
                 </div>
             </div>`;
