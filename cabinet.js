@@ -66,7 +66,24 @@ const AppCabinet = {
                     : this.renderConsultationsTab(events, monthNames, dayEvents, doneCount)}
             </div>`;
     },
+    getKrzForIsoDate(isoDate) {
+        const prof = AppCore.getCurrentProfile();
+        const krzList = prof?.krzSchedule || [];
+        if (!isoDate || krzList.length === 0) return [];
+        const dObj = new Date(isoDate + 'T12:00:00');
+        const jsDay = dObj.getDay(); // 1..5 = Пн..Пт
+        if (jsDay < 1 || jsDay > 5) return [];
+        const dayIdx = jsDay - 1;
+        return krzList
+            .filter(item => item.days && String(item.days[dayIdx] || '').trim() !== '')
+            .map(item => ({
+                ...item,
+                slotTime: String(item.days[dayIdx] || '').trim()
+            }));
+    },
+
     renderConsultationsTab(events, monthNames, dayEvents, doneCount) {
+        const krzToday = this.getKrzForIsoDate(this.selectedDate);
         return `
             <div style="display:grid; grid-template-columns: 350px 1fr; gap:16px; flex:1; overflow:hidden;">
                 <div style="background:var(--bg); padding:12px; border-radius:8px; overflow-y:auto; display:flex; flex-direction:column; gap:12px;">
@@ -82,6 +99,27 @@ const AppCabinet = {
                         <button class="btn btn-primary" style="flex:1; font-size:12px; padding:7px;" onclick="AppCabinet.createNewEvent('individual')">+ Инд. консультация</button>
                         <button class="btn btn-success" style="flex:1; font-size:12px; padding:7px;" onclick="AppCabinet.createNewEvent('group')">+ Групповая / План</button>
                     </div>
+
+                    ${krzToday.length ? `
+                        <div style="background:rgba(124,58,237,0.08); border:1px solid rgba(124,58,237,0.3); border-radius:8px; padding:8px 10px;">
+                            <div style="font-size:12.5px; font-weight:700; color:#6d28d9; margin-bottom:6px;">🧩 По графику КРЗ на ${this.formatDateRu(this.selectedDate)} (${krzToday.length}):</div>
+                            <div style="display:flex; flex-direction:column; gap:5px;">
+                                ${krzToday.map(k => {
+                                    const alreadyLogged = dayEvents.some(e => e.studentId === k.studentId && String(e.title || '').includes('(КРЗ)'));
+                                    return `
+                                        <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; background:var(--card); padding:5px 8px; border-radius:6px; border:1px solid var(--border); font-size:12.5px;">
+                                            <div>
+                                                <b>${AppCore.formatStudentName(k.fio)}</b> ${k.clsName ? `<span class="badge">${k.clsName}</span>` : ''}
+                                                <div style="font-size:11px; color:var(--muted);">⏰ ${k.slotTime}${k.note ? ` • ${k.note}` : ''}</div>
+                                            </div>
+                                            ${alreadyLogged
+                                                ? '<span class="badge" style="background:#16a34a; color:#fff; font-size:10.5px;">✅ Проведено</span>'
+                                                : `<button class="btn btn-outline" style="padding:3px 7px; font-size:11px;" onclick="AppCabinet.logKrzDone('${k.id}', '${this.selectedDate}')">✅ Отметить</button>`}
+                                        </div>`;
+                                }).join('')}
+                            </div>
+                        </div>
+                    ` : ''}
 
                     <div style="border-top:1px solid var(--border); padding-top:8px;">
                         <div style="display:flex; justify-content:space-between; align-items:center;">
@@ -115,7 +153,6 @@ const AppCabinet = {
                 </div>
             </div>`;
     },
-
     renderCalendarGrid(events) {
         const firstDay = new Date(this.currentYear, this.currentMonth, 1).getDay();
         const startOffset = firstDay === 0 ? 6 : firstDay - 1;
@@ -130,17 +167,20 @@ const AppCabinet = {
         for (let d = 1; d <= daysInMonth; d++) {
             const dateStr = `${this.currentYear}-${String(this.currentMonth + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
             const dayEvs = events.filter(e => e.date === dateStr);
+            const krzDay = this.getKrzForIsoDate(dateStr);
             const isSel = dateStr === this.selectedDate;
             const hasInd = dayEvs.some(e => e.kind === 'individual');
             const hasGrp = dayEvs.some(e => e.kind === 'group');
+            const hasKrz = krzDay.length > 0;
             const allDone = dayEvs.length > 0 && dayEvs.every(e => e.completed);
 
             html += `
-                <div onclick="AppCabinet.selectDate('${dateStr}')" style="padding:5px 2px; border-radius:6px; cursor:pointer; border:1px solid ${isSel ? 'var(--primary)' : (allDone ? '#16a34a' : 'var(--border)')}; background:${isSel ? 'var(--primary)' : (allDone ? 'rgba(22,163,74,0.12)' : 'var(--card)')}; color:${isSel ? '#fff' : 'var(--text)'}; font-weight:${dayEvs.length ? '700' : '400'};">
+                <div onclick="AppCabinet.selectDate('${dateStr}')" style="padding:5px 2px; border-radius:6px; cursor:pointer; border:1px solid ${isSel ? 'var(--primary)' : (allDone ? '#16a34a' : 'var(--border)')}; background:${isSel ? 'var(--primary)' : (allDone ? 'rgba(22,163,74,0.12)' : 'var(--card)')}; color:${isSel ? '#fff' : 'var(--text)'}; font-weight:${(dayEvs.length || hasKrz) ? '700' : '400'};">
                     <div>${d}</div>
                     <div style="display:flex; justify-content:center; gap:2px; height:5px; margin-top:2px;">
-                        ${hasInd ? `<span style="width:5px; height:5px; border-radius:50%; background:${isSel ? '#fff' : 'var(--primary)'};"></span>` : ''}
-                        ${hasGrp ? `<span style="width:5px; height:5px; border-radius:50%; background:${isSel ? '#fde047' : 'var(--success)'};"></span>` : ''}
+                        ${hasInd ? `<span title="Инд. консультация" style="width:5px; height:5px; border-radius:50%; background:${isSel ? '#fff' : 'var(--primary)'};"></span>` : ''}
+                        ${hasGrp ? `<span title="Групповое занятие" style="width:5px; height:5px; border-radius:50%; background:${isSel ? '#fde047' : 'var(--success)'};"></span>` : ''}
+                        ${hasKrz ? `<span title="Занятие по графику КРЗ" style="width:5px; height:5px; border-radius:50%; background:${isSel ? '#e9d5ff' : '#7c3aed'};"></span>` : ''}
                     </div>
                 </div>`;
         }
@@ -651,14 +691,34 @@ const AppCabinet = {
         AppCore.triggerDataChange();
     },
 
-    logKrzDone(krzId) {
+    logKrzDone(krzId, targetDate) {
         const prof = AppCore.getCurrentProfile();
         const item = (prof?.krzSchedule || []).find(k => k.id === krzId);
         if (!item) return;
         const events = this.ensureData();
-        const todayIso = new Date().toISOString().slice(0, 10);
-        const jsDay = new Date().getDay();
+        const todayIso = targetDate || new Date().toISOString().slice(0, 10);
+        const dObj = new Date(todayIso + 'T12:00:00');
+        const jsDay = dObj.getDay();
         const timeStr = (jsDay >= 1 && jsDay <= 5 && item.days?.[jsDay - 1]) ? item.days[jsDay - 1].split('-').at(0).trim() : '12:00';
+
+        events.push({
+            id: 'ev_' + Date.now(),
+            kind: 'individual',
+            date: todayIso,
+            time: timeStr || '12:00',
+            classId: item.classId,
+            studentId: item.studentId,
+            initiator: 'Коррекционно-развивающее занятие (КРЗ)',
+            reasonId: 'free_consult',
+            title: `${item.fio} (КРЗ)`,
+            notes: `Проведено плановое коррекционно-развивающее занятие (${item.note || 'по графику'}).`,
+            completed: true,
+            showGuide: false
+        });
+        AppCore.triggerDataChange();
+        this.open();
+        alert(`Занятие с учеником ${item.fio} зафиксировано как проведённое на ${this.formatDateRu(todayIso)}!`);
+    },
 
         events.push({
             id: 'ev_' + Date.now(),
