@@ -27,7 +27,7 @@ const AppReports = {
             this.selectedStudentId = students.at(0).id;
         }
 
-        container.innerHTML = `
+        container.innerHTML = ` ${AppCore.renderHint('tab_reports', 'В <b>«Универсальном конструкторе справки»</b> можно собрать аналитику сразу по параллели или всей школе. В окне предпросмотра А4 любой текст можно править прямо перед печатью.')}
             <div class="toolbar-row" style="justify-content:space-between; margin-bottom:14px;">
                 <div style="display:flex; gap:6px; flex-wrap:wrap;">
                     <button class="btn ${this.reportMode === 'class' ? 'btn-primary' : 'btn-outline'}" onclick="AppReports.setMode('class')">📊 Сводка по классу</button>
