@@ -70,7 +70,7 @@ const AppMethods = {
         const selectedIds = cls.selectedMethods || cls.assignedMethods || [];
         const categories = [...new Set(all.map(m => m.category))];
 
-        container.innerHTML = `
+        container.innerHTML = ` ${AppCore.renderHint('tab_methods', 'Отметьте несколько методик галочками и нажмите <b>«🖨️ Конструктор печати А4»</b>, чтобы разместить их на лицевой и оборотной сторонах листа (включая 2 бланка на А4).')}
             ${AppCore.renderHint('methods_hint', 'Назначьте методики классу, откройте визуальный редактор А4 (✏️) для настройки и живого предпросмотра листов или соберите двусторонний бланк.')}
             <div class="toolbar-row" style="justify-content:space-between; margin-bottom:14px;">
                 <div style="display:flex; gap:8px; flex-wrap:wrap;">
