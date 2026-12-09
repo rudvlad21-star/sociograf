@@ -93,7 +93,7 @@ const AppResultsInput = {
         const completedStudents = students.filter(s => this.evaluateStudent(cls, activeMethod, s.id).isComplete).length;
         const canClassList = (activeMethod.questions || []).length <= 3;
 
-        container.innerHTML = `
+        container.innerHTML = ` ${AppCore.renderHint('tab_input', 'Используйте стрелки <b>↑ / ↓</b> для смены ученика и <b>← / →</b> для смены методики. Значки <b>⏳ / 🚫 / 🏠</b> подтягиваются из статуса участия в карте ученика.')}     
             <div class="toolbar-row" style="justify-content:space-between; margin-bottom:12px;">
                 <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
                     <span class="badge" style="background:var(--success); color:#fff;">Заполнено: ${completedStudents} из ${students.length}</span>
