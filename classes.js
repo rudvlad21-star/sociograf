@@ -81,6 +81,16 @@ const AppClasses = {
     renderStudentsTable() {
         const cls = this.getCurrentClass();
         const tbody = document.getElementById('students-tbody');
+                const tabPane = document.getElementById('tab-students');
+        if (tabPane) {
+            let hintSlot = document.getElementById('hint-tab-students');
+            if (!hintSlot) {
+                hintSlot = document.createElement('div');
+                hintSlot.id = 'hint-tab-students';
+                tabPane.insertBefore(hintSlot, tabPane.firstChild);
+            }
+            hintSlot.innerHTML = AppCore.renderHint('tab_students', 'Нажмите на <b>ФИО ученика</b>, чтобы открыть карту, архив прошлых лет, статус участия и сформировать <b>«📋 Памятку для беседы»</b>. Кнопка <b>«🪑 Конструктор рассадки»</b> посадит класс на сплочение.');
+        }
         if (!cls || !tbody) return;
 
         const showArchived = document.getElementById('toggle-archived')?.checked || false;
