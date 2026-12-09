@@ -133,7 +133,8 @@ const AppSociometry = {
 
         const stats = this.calculateStats(cls);
 
-        container.innerHTML = `
+        container.innerHTML = ` ${AppCore.renderHint('tab_sociometry', 'Отметьте галочку <b>«👓 1–2 парта»</b> в анкете ученика — конструктор рассадки учтёт это автоматически. В <b>«🎯 Социограмме»</b> можно вывести мишень сразу с таблицей статусов на А4.')}
+
             <div class="toolbar-row" style="justify-content:space-between; margin-bottom:12px;">
                 <div style="display:flex; gap:6px; flex-wrap:wrap;">
                     <button class="btn ${this.viewMode === 'input' ? 'btn-primary' : 'btn-outline'}" onclick="AppSociometry.setMode('input')">✍️ Ввод анкет учеников</button>
