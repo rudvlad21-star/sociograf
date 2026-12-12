@@ -6,6 +6,7 @@ const AppStorage = {
     yaBaseFolder: 'disk:/Социограф/',
     ghApiBase: atob('aHR0cHM6Ly9hcGkuZ2l0aHViLmNvbS9naXN0cw=='),
     autosaveTimer: null,
+    cloudSyncTimer: null,
     snapshotTimer: null,
     presenceTimer: null,
 
@@ -58,7 +59,6 @@ const AppStorage = {
             if (colorVar) badge.style.color = colorVar;
         });
     },
-
     async connectGitHubCloud() {
         if (this.isOfflineMode()) return;
         const curToken = this.getGhToken();
@@ -106,6 +106,31 @@ const AppStorage = {
         }
         this.updateCloudUI(Boolean(this.getGhToken() || this.getYaToken()));
     },
+
+    getSchoolMetaPayload() {
+        return {
+            riskManual: Array.isArray(AppCore.data.riskManual) ? AppCore.data.riskManual : [],
+            riskExcludedAuto: Array.isArray(AppCore.data.riskExcludedAuto) ? AppCore.data.riskExcludedAuto : [],
+            lastPromotedYear: AppCore.data.lastPromotedYear || '',
+            updatedAt: Date.now()
+        };
+    },
+
+    applySchoolMetaPayload(meta) {
+        if (!meta || typeof meta !== 'object') return;
+        if (Array.isArray(meta.riskManual)) {
+            const setM = new Set([...(AppCore.data.riskManual || []), ...meta.riskManual]);
+            AppCore.data.riskManual = Array.from(setM);
+        }
+        if (Array.isArray(meta.riskExcludedAuto)) {
+            const setE = new Set([...(AppCore.data.riskExcludedAuto || []), ...meta.riskExcludedAuto]);
+            AppCore.data.riskExcludedAuto = Array.from(setE);
+        }
+        if (meta.lastPromotedYear && (!AppCore.data.lastPromotedYear || meta.lastPromotedYear > AppCore.data.lastPromotedYear)) {
+            AppCore.data.lastPromotedYear = meta.lastPromotedYear;
+        }
+    },
+
     mergeClassesArrays(localArr, remoteArr) {
         const map = new Map();
         (remoteArr || []).forEach(rc => map.set(rc.id, JSON.parse(JSON.stringify(rc))));
@@ -122,7 +147,21 @@ const AppStorage = {
                 if (!stMap.has(ls.id)) stMap.set(ls.id, ls);
                 else {
                     const rs = stMap.get(ls.id);
-                    if (ls.note && !rs.note) rs.note = ls.note;
+                    const locTs = Number(ls.updatedAt) || 0;
+                    const remTs = Number(rs.updatedAt) || 0;
+                    if (locTs >= remTs) {
+                        if (ls.fio) rs.fio = ls.fio;
+                        if (ls.gender !== undefined) rs.gender = ls.gender;
+                        if (ls.note !== undefined) rs.note = ls.note;
+                        if (ls.status !== undefined) rs.status = ls.status;
+                        if (ls.diagStatus !== undefined) rs.diagStatus = ls.diagStatus;
+                        if (locTs > 0) rs.updatedAt = locTs;
+                    } else if (ls.diagStatus && !rs.diagStatus) {
+                        rs.diagStatus = ls.diagStatus;
+                    }
+                    if (Array.isArray(ls.history) && ls.history.length > (rs.history || []).length) {
+                        rs.history = ls.history;
+                    }
                     if (Array.isArray(ls.archiveResults) && ls.archiveResults.length > (rs.archiveResults || []).length) {
                         rs.archiveResults = ls.archiveResults;
                     }
@@ -197,9 +236,8 @@ const AppStorage = {
                 description: 'Sociograf_School_Cloud_DB',
                 public: false,
                 files: {
-                    'shared_classes.json': {
-                        content: JSON.stringify(AppCore.getSharedClasses(), null, 2)
-                    }
+                    'shared_classes.json': { content: JSON.stringify(AppCore.getSharedClasses(), null, 2) },
+                    'school_meta.json': { content: JSON.stringify(this.getSchoolMetaPayload(), null, 2) }
                 }
             })
         });
@@ -223,11 +261,32 @@ const AppStorage = {
             const remClasses = await fileRes.json();
             if (Array.isArray(remClasses)) {
                 AppCore.data.sharedClasses = this.mergeClassesArrays(AppCore.getSharedClasses(), remClasses);
-                return true;
             }
+            const metaRes = await fetch(`${this.yaApiBase}/download?path=${encodeURIComponent(this.yaBaseFolder + 'school_meta.json')}`, {
+                headers: { Authorization: `OAuth ${token}` }
+            });
+            if (metaRes.ok) {
+                const mLink = await metaRes.json();
+                const mFile = await fetch(mLink.href);
+                if (mFile.ok) this.applySchoolMetaPayload(await mFile.json());
+            }
+            return true;
         } catch (e) {}
         return false;
     },
+
+    async deleteProfileFromYandex(profileId) {
+        const token = this.getYaToken();
+        if (!token || !profileId || this.isOfflineMode()) return;
+        try {
+            const fullPath = `${this.yaBaseFolder}profile_${profileId}.json`;
+            await fetch(`${this.yaApiBase}?path=${encodeURIComponent(fullPath)}&permanently=true`, {
+                method: 'DELETE',
+                headers: { Authorization: `OAuth ${token}` }
+            });
+        } catch (e) {}
+    },
+
 
     async syncAllFromCloud(showAlert = false) {
         if (this.isOfflineMode()) return;
@@ -255,6 +314,9 @@ const AppStorage = {
                     if (Array.isArray(remoteClasses)) {
                         AppCore.data.sharedClasses = this.mergeClassesArrays(AppCore.getSharedClasses(), remoteClasses);
                     }
+                }
+                if (files['school_meta.json'] && files['school_meta.json'].content) {
+                    this.applySchoolMetaPayload(JSON.parse(files['school_meta.json'].content));
                 }
 
                 Object.keys(files).forEach(fname => {
@@ -305,6 +367,16 @@ const AppStorage = {
             this.updateCloudUI(false);
         }
     },
+
+    queueSmartSync(targetProfile = null) {
+        if (this.isOfflineMode()) return;
+        if (!this.getGhToken() && !this.getYaToken()) return;
+        if (this.cloudSyncTimer) clearTimeout(this.cloudSyncTimer);
+        this.cloudSyncTimer = setTimeout(() => {
+            this.syncSmartToCloud(targetProfile);
+        }, 1500);
+    },
+
     async syncSmartToCloud(targetProfile = null) {
         if (this.isOfflineMode()) return;
         const ghToken = this.getGhToken();
@@ -324,11 +396,13 @@ const AppStorage = {
                         AppCore.data.sharedClasses = this.mergeClassesArrays(AppCore.getSharedClasses(), remClasses);
                     }
                 }
+                if (files['school_meta.json'] && files['school_meta.json'].content) {
+                    this.applySchoolMetaPayload(JSON.parse(files['school_meta.json'].content));
+                }
 
                 const patchFiles = {
-                    'shared_classes.json': {
-                        content: JSON.stringify(AppCore.getSharedClasses(), null, 2)
-                    }
+                    'shared_classes.json': { content: JSON.stringify(AppCore.getSharedClasses(), null, 2) },
+                    'school_meta.json': { content: JSON.stringify(this.getSchoolMetaPayload(), null, 2) }
                 };
 
                 if (prof) {
@@ -400,6 +474,7 @@ const AppStorage = {
             };
 
             const okClasses = await uploadOne('shared_classes.json', AppCore.getSharedClasses());
+            await uploadOne('school_meta.json', this.getSchoolMetaPayload());
             const prof = targetProfile || AppCore.getCurrentProfile();
             if (prof) {
                 const profCopy = JSON.parse(JSON.stringify(prof));
@@ -459,6 +534,7 @@ const AppStorage = {
             }
         } catch (err) {}
     },
+
     startHourlySnapshotLoop() {
         if (this.snapshotTimer) clearInterval(this.snapshotTimer);
         setTimeout(() => this.createHourlySnapshot(false), 15000);
@@ -629,6 +705,7 @@ const AppStorage = {
                 </div>`;
         }
     },
+
     setupAutosave(mode) {
         if (this.autosaveTimer) clearInterval(this.autosaveTimer);
         const mins = Number(mode);
@@ -679,7 +756,6 @@ const AppStorage = {
             req.onerror = () => resolve(null);
         });
     },
-
     async checkSavedFolder() {
         if ('showDirectoryPicker' in window) {
             const saved = await this.loadHandleFromDB();
@@ -739,6 +815,7 @@ const AppStorage = {
             this.updateCloudUI(Boolean((this.getGhToken() || this.getYaToken()) && !this.isOfflineMode()));
         } catch (err) {}
     },
+
     async loadFromFolder() {
         if (!this.dirHandle) return;
         try {
@@ -834,6 +911,7 @@ const AppStorage = {
         };
         inp.click();
     },
+
     pendingArchiveItems: [],
 
     async importArchiveFolderAll() {
@@ -942,7 +1020,6 @@ const AppStorage = {
         const matchedCount = items.filter(x => x.matched).length;
         const unmatchedCount = items.length - matchedCount;
         const selectedCount = items.filter(x => x.checked && x.matched).length;
-
         const uniqueMethods = [...new Set(items.map(x => x.methodTitle))];
         const firstYear = items.at(0)?.year || '2024/2025';
 
@@ -957,7 +1034,6 @@ const AppStorage = {
                     <h3>📚 Проверка и предпросмотр импорта в архив прошлых лет</h3>
                     <button class="close-btn" onclick="document.getElementById('modal-archive-preview').remove()">✖</button>
                 </div>
-
                 <div style="display:flex; gap:10px; flex-wrap:wrap; align-items:center; background:var(--bg); border:1px solid var(--border); border-radius:8px; padding:10px 12px; margin-bottom:10px; font-size:13px;">
                     <span>📄 Файлов: <b>${filesCount}</b></span>
                     <span class="badge" style="background:var(--success); color:#fff;">✅ Найдено в базе: ${matchedCount}</span>
@@ -969,92 +1045,36 @@ const AppStorage = {
                         <button class="btn btn-outline" style="padding:4px 10px; font-size:12px;" onclick="AppStorage.applyBulkArchiveYear()">Применить год</button>
                     </div>
                 </div>
-
-                ${uniqueMethods.length ? `
-                    <div style="background:var(--bg); border:1px solid var(--border); border-radius:8px; padding:8px 12px; margin-bottom:10px; font-size:12.5px; display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
-                        <b>Распознанные методики (можно переименовать сразу для всех строк):</b>
-                        ${uniqueMethods.map((mTitle, mIdx) => `
-                            <div style="display:inline-flex; gap:4px; align-items:center; background:var(--card); border:1px solid var(--border); border-radius:6px; padding:3px 6px;">
-                                <input type="text" id="arch-rename-m-${mIdx}" value="${mTitle.replace(/"/g, '&quot;')}" style="width:170px; font-size:12px; padding:3px 6px;">
-                                <button class="btn btn-outline" style="padding:2px 7px; font-size:11px;" onclick="AppStorage.renameBulkArchiveMethod(${mIdx}, '${mTitle.replace(/'/g, "\\'")}')">ОК</button>
-                            </div>
-                        `).join('')}
-                    </div>
-                ` : ''}
-
+                ${uniqueMethods.length ? `<div style="background:var(--bg); border:1px solid var(--border); border-radius:8px; padding:8px 12px; margin-bottom:10px; font-size:12.5px; display:flex; gap:8px; align-items:center; flex-wrap:wrap;"><b>Распознанные методики:</b>${uniqueMethods.map((mTitle, mIdx) => `<div style="display:inline-flex; gap:4px; align-items:center; background:var(--card); border:1px solid var(--border); border-radius:6px; padding:3px 6px;"><input type="text" id="arch-rename-m-${mIdx}" value="${mTitle.replace(/"/g, '&quot;')}" style="width:170px; font-size:12px; padding:3px 6px;"><button class="btn btn-outline" style="padding:2px 7px; font-size:11px;" onclick="AppStorage.renameBulkArchiveMethod(${mIdx}, '${mTitle.replace(/'/g, "\\'")}')">ОК</button></div>`).join('')}</div>` : ''}
                 <div style="overflow-y:auto; flex:1; border:1px solid var(--border); border-radius:8px;">
                     <table class="data-table" style="margin-top:0; font-size:12.5px;">
-                        <thead>
-                            <tr>
-                                <th style="width:34px; text-align:center;">✔</th>
-                                <th style="width:15%;">Файл / Лист</th>
-                                <th style="width:65px;">Класс</th>
-                                <th style="width:20%;">ФИО ученика</th>
-                                <th style="width:85px;">Год</th>
-                                <th style="width:18%;">Методика</th>
-                                <th>Распознанный результат</th>
-                                <th style="width:55px; text-align:center;">Риск</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            ${items.map((it, idx) => `
-                                <tr style="cursor:default; ${!it.matched ? 'background:rgba(245,158,11,0.09);' : ''}">
-                                    <td align="center">
-                                        <input type="checkbox" ${it.checked ? 'checked' : ''} ${!it.matched ? 'disabled' : ''}
-                                               onchange="AppStorage.pendingArchiveItems[${idx}].checked = this.checked; AppStorage.updateArchiveSelectedBtn();">
-                                    </td>
-                                    <td style="font-size:11.5px; color:var(--muted);">${it.fileName}</td>
-                                    <td><b>${it.clsName}</b></td>
-                                    <td>
-                                        <b>${it.fio}</b>
-                                        ${it.matched ? '<div style="font-size:10.5px; color:var(--success);">✅ В базе школы</div>' : '<div style="font-size:10.5px; color:#b45309;">⚠️ Не найден в классе</div>'}
-                                    </td>
-                                    <td>
-                                        <input type="text" value="${it.year}" onchange="AppStorage.pendingArchiveItems[${idx}].year = this.value.trim()" style="width:100%; font-size:12px; padding:3px 5px;">
-                                    </td>
-                                    <td>
-                                        <input type="text" value="${it.methodTitle.replace(/"/g, '&quot;')}" onchange="AppStorage.pendingArchiveItems[${idx}].methodTitle = this.value.trim()" style="width:100%; font-size:12px; padding:3px 5px;">
-                                    </td>
-                                    <td>
-                                        <input type="text" value="${it.resultText.replace(/"/g, '&quot;')}" onchange="AppStorage.pendingArchiveItems[${idx}].resultText = this.value.trim()" style="width:100%; font-size:12px; padding:3px 5px;">
-                                    </td>
-                                    <td align="center">
-                                        <input type="checkbox" ${it.isRisk ? 'checked' : ''} onchange="AppStorage.pendingArchiveItems[${idx}].isRisk = this.checked">
-                                    </td>
-                                </tr>
-                            `).join('')}
-                        </tbody>
+                        <thead><tr><th style="width:34px; text-align:center;">✔</th><th style="width:15%;">Файл / Лист</th><th style="width:65px;">Класс</th><th style="width:20%;">ФИО ученика</th><th style="width:85px;">Год</th><th style="width:18%;">Методика</th><th>Распознанный результат</th><th style="width:55px; text-align:center;">Риск</th></tr></thead>
+                        <tbody>${items.map((it, idx) => `<tr style="cursor:default; ${!it.matched ? 'background:rgba(245,158,11,0.09);' : ''}"><td align="center"><input type="checkbox" ${it.checked ? 'checked' : ''} ${!it.matched ? 'disabled' : ''} onchange="AppStorage.pendingArchiveItems[${idx}].checked = this.checked; AppStorage.updateArchiveSelectedBtn();"></td><td style="font-size:11.5px; color:var(--muted);">${it.fileName}</td><td><b>${it.clsName}</b></td><td><b>${it.fio}</b>${it.matched ? '<div style="font-size:10.5px; color:var(--success);">✅ В базе школы</div>' : '<div style="font-size:10.5px; color:#b45309;">⚠️ Не найден в классе</div>'}</td><td><input type="text" value="${it.year}" onchange="AppStorage.pendingArchiveItems[${idx}].year = this.value.trim()" style="width:100%; font-size:12px; padding:3px 5px;"></td><td><input type="text" value="${it.methodTitle.replace(/"/g, '&quot;')}" onchange="AppStorage.pendingArchiveItems[${idx}].methodTitle = this.value.trim()" style="width:100%; font-size:12px; padding:3px 5px;"></td><td><input type="text" value="${it.resultText.replace(/"/g, '&quot;')}" onchange="AppStorage.pendingArchiveItems[${idx}].resultText = this.value.trim()" style="width:100%; font-size:12px; padding:3px 5px;"></td><td align="center"><input type="checkbox" ${it.isRisk ? 'checked' : ''} onchange="AppStorage.pendingArchiveItems[${idx}].isRisk = this.checked"></td></tr>`).join('')}</tbody>
                     </table>
                 </div>
-
                 <div style="display:flex; justify-content:space-between; align-items:center; margin-top:12px; gap:10px; flex-wrap:wrap;">
-                    <span style="font-size:12px; color:var(--muted);">💡 Строки с пометкой «⚠️ Не найден в классе» не будут записаны — при необходимости сначала проверьте букву класса в названии файла/листа.</span>
+                    <span style="font-size:12px; color:var(--muted);">💡 Строки «⚠️ Не найден в классе» не будут записаны.</span>
                     <div style="display:flex; gap:8px;">
                         <button class="btn btn-outline" onclick="document.getElementById('modal-archive-preview').remove()">Отмена</button>
-                        <button id="btn-confirm-archive-import" class="btn btn-success" style="font-weight:600;" onclick="AppStorage.confirmArchiveImport()">
-                            ✅ Записать в архив (${selectedCount} записей)
-                        </button>
+                        <button id="btn-confirm-archive-import" class="btn btn-success" style="font-weight:600;" onclick="AppStorage.confirmArchiveImport()">✅ Записать в архив (${selectedCount} записей)</button>
                     </div>
                 </div>
             </div>`;
         document.body.appendChild(modal);
     },
+
     applyBulkArchiveYear() {
         const newYear = (document.getElementById('arch-bulk-year')?.value || '').trim();
         if (!newYear) return;
         (this.pendingArchiveItems || []).forEach(it => { it.year = newYear; });
-        const filesCount = new Set((this.pendingArchiveItems || []).map(x => x.fileName)).size;
-        this.renderArchivePreviewModal(filesCount);
+        this.renderArchivePreviewModal(new Set((this.pendingArchiveItems || []).map(x => x.fileName)).size);
     },
 
     renameBulkArchiveMethod(mIdx, oldTitle) {
         const newTitle = (document.getElementById(`arch-rename-m-${mIdx}`)?.value || '').trim();
         if (!newTitle) return;
-        (this.pendingArchiveItems || []).forEach(it => {
-            if (it.methodTitle === oldTitle) it.methodTitle = newTitle;
-        });
-        const filesCount = new Set((this.pendingArchiveItems || []).map(x => x.fileName)).size;
-        this.renderArchivePreviewModal(filesCount);
+        (this.pendingArchiveItems || []).forEach(it => { if (it.methodTitle === oldTitle) it.methodTitle = newTitle; });
+        this.renderArchivePreviewModal(new Set((this.pendingArchiveItems || []).map(x => x.fileName)).size);
     },
 
     updateArchiveSelectedBtn() {
@@ -1066,19 +1086,14 @@ const AppStorage = {
 
     confirmArchiveImport() {
         const toSave = (this.pendingArchiveItems || []).filter(x => x.checked && x.matched && x.clsId && x.studentId);
-        if (toSave.length === 0) {
-            return alert("Нет отмеченных записей, сопоставленных с учениками в базе.");
-        }
-
+        if (toSave.length === 0) return alert("Нет отмеченных записей, сопоставленных с учениками в базе.");
         const sharedClasses = AppCore.getSharedClasses();
         let savedCount = 0;
-
         toSave.forEach(it => {
             const cls = sharedClasses.find(c => c.id === it.clsId);
             const st = cls ? (cls.students || []).find(s => s.id === it.studentId) : null;
             if (!st) return;
             if (!Array.isArray(st.archiveResults)) st.archiveResults = [];
-
             st.archiveResults.push({
                 id: 'arch_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
                 year: it.year || '2024/2025',
@@ -1088,12 +1103,9 @@ const AppStorage = {
             });
             savedCount++;
         });
-
         this.pendingArchiveItems = [];
         document.getElementById('modal-archive-preview')?.remove();
         AppCore.triggerDataChange();
         alert(`Готово! В карты обучающихся успешно добавлено ${savedCount} архивных записей.`);
     }
 };
-
-  
