@@ -834,83 +834,266 @@ const AppStorage = {
         };
         inp.click();
     },
+    pendingArchiveItems: [],
 
     async importArchiveFolderAll() {
         if (!('showDirectoryPicker' in window)) {
-            return alert("Выберите папку «Архив_прошлых_лет» с Excel-таблицами прошлых лет (поддерживается в Chrome/Edge).");
+            return alert("Выберите папку с Excel-таблицами прошлых лет (поддерживается в Chrome / Edge / Яндекс.Браузере).");
+        }
+        if (typeof XLSX === 'undefined') {
+            return alert("Библиотека Excel (XLSX) не загружена.");
         }
         try {
             const dirHandle = await window.showDirectoryPicker({ mode: 'read' });
-            let filesCount = 0;
-            let recordsCount = 0;
             const sharedClasses = AppCore.getSharedClasses();
+            const items = [];
+            let filesCount = 0;
 
             for await (const entry of dirHandle.values()) {
                 if (entry.kind !== 'file' || !/\.(xlsx|xls|csv)$/i.test(entry.name)) continue;
                 const file = await entry.getFile();
                 const buf = await file.arrayBuffer();
-                if (typeof XLSX === 'undefined') continue;
-
                 const wb = XLSX.read(buf, { type: 'array' });
-                const firstSheet = wb.Sheets[wb.SheetNames.at(0)];
-                const rows = XLSX.utils.sheet_to_json(firstSheet, { header: 1 });
-                if (!rows || rows.length === 0) continue;
-
-                const row0 = rows.at(0) || [];
-                const headerStr = row0.filter(Boolean).join(' ') || entry.name;
-                const clsMatch = headerStr.match(/(\d{1,2})\s*[«"']?\s*([А-ЯЁA-Z])\s*[»"']?/i);
-                const clsName = clsMatch ? `${clsMatch.at(1)}${clsMatch.at(2)}`.toUpperCase() : entry.name.replace(/\.(xlsx|xls|csv)$/i, '').trim();
-
-                const yearMatch = (entry.name + ' ' + headerStr).match(/(20\d{2})\s*[\/\-_]\s*(20\d{2})/);
-                const schoolYear = yearMatch ? `${yearMatch.at(1)}/${yearMatch.at(2)}` : '2024/2025';
-
-                let cls = sharedClasses.find(c => c.name.replace(/\s+/g, '').toUpperCase() === clsName);
-                if (!cls) continue;
-
-                const headers = (rows.at(1) || rows.at(0) || []).map(h => String(h || '').trim());
-
-                rows.forEach((r, rIdx) => {
-                    if (rIdx === 0 || !Array.isArray(r) || r.length < 3) return;
-                    const fio = String(r.at(1) ?? r.at(0) ?? '').trim();
-                    if (fio.length < 4 || /^\d+$/.test(fio)) return;
-
-                    const st = cls.students.find(s => s.fio.toLowerCase().startsWith(fio.toLowerCase().split(' ').at(0)));
-                    if (!st) return;
-                    if (!Array.isArray(st.archiveResults)) st.archiveResults = [];
-
-                    if (r.length >= 7 && !isNaN(Number(r.at(2))) && !isNaN(Number(r.at(6)))) {
-                        st.archiveResults.push({
-                            id: 'arch_' + Date.now() + '_' + Math.random().toString(36).slice(2, 5),
-                            year: schoolYear,
-                            methodTitle: 'Социометрия',
-                            resultText: `Уч:${r.at(2) || 0}, Дел:${r.at(3) || 0}, Маст:${r.at(4) || 0}, Общ:${r.at(5) || 0}, Отв:${r.at(6) || 0}`,
-                            isRisk: Number(r.at(6) || 0) >= 3
-                        });
-                        recordsCount++;
-                    } else {
-                        for (let c = 2; c < r.length; c++) {
-                            const valStr = String(r.at(c) || '').trim();
-                            if (!valStr) continue;
-                            const mTitle = headers.at(c) || `Методика №${c - 1}`;
-                            st.archiveResults.push({
-                                id: 'arch_' + Date.now() + '_' + Math.random().toString(36).slice(2, 5),
-                                year: schoolYear,
-                                methodTitle: mTitle,
-                                resultText: valStr,
-                                isRisk: /риск|низк|высок.*тревож|отверг|дезадапт/i.test(valStr)
-                            });
-                            recordsCount++;
-                        }
-                    }
-                });
                 filesCount++;
+
+                wb.SheetNames.forEach(sheetName => {
+                    const sheet = wb.Sheets[sheetName];
+                    const rows = XLSX.utils.sheet_to_json(sheet, { header: 1 });
+                    if (!rows || rows.length < 2) return;
+
+                    const row0 = rows.at(0) || [];
+                    const headerStr = row0.filter(Boolean).join(' ') || `${entry.name} ${sheetName}`;
+                    const clsMatch = (`${sheetName} ${headerStr} ${entry.name}`).match(/(\d{1,2})\s*[«"']?\s*([А-ЯЁA-Z])\s*[»"']?/i);
+                    const clsName = clsMatch ? `${clsMatch.at(1)}${clsMatch.at(2)}`.toUpperCase() : '';
+
+                    const yearMatch = (`${entry.name} ${sheetName} ${headerStr}`).match(/(20\d{2})\s*[\/\-_]\s*(20\d{2})/);
+                    const schoolYear = yearMatch ? `${yearMatch.at(1)}/${yearMatch.at(2)}` : '2024/2025';
+
+                    const cls = clsName ? sharedClasses.find(c => c.name.replace(/\s+/g, '').toUpperCase() === clsName) : null;
+                    const headers = (rows.at(1) || rows.at(0) || []).map(h => String(h || '').trim());
+
+                    rows.forEach((r, rIdx) => {
+                        if (rIdx === 0 || !Array.isArray(r) || r.length < 3) return;
+                        const rawFio = String(r.at(1) ?? r.at(0) ?? '').trim();
+                        if (rawFio.length < 4 || /^\d+$/.test(rawFio) || /фио|фамилия|итого|всего/i.test(rawFio)) return;
+
+                        const fam = rawFio.toLowerCase().split(/\s+/).at(0);
+                        let matchedCls = cls;
+                        let matchedSt = cls ? (cls.students || []).find(s => s.fio.toLowerCase().startsWith(fam)) : null;
+
+                        if (!matchedSt) {
+                            for (const c of sharedClasses) {
+                                const found = (c.students || []).find(s => s.fio.toLowerCase() === rawFio.toLowerCase());
+                                if (found) { matchedCls = c; matchedSt = found; break; }
+                            }
+                        }
+
+                        if (r.length >= 7 && !isNaN(Number(r.at(2))) && !isNaN(Number(r.at(6)))) {
+                            items.push({
+                                checked: Boolean(matchedSt),
+                                fileName: `${entry.name} (${sheetName})`,
+                                clsId: matchedCls ? matchedCls.id : '',
+                                clsName: matchedCls ? matchedCls.name : (clsName || 'Не определён'),
+                                studentId: matchedSt ? matchedSt.id : '',
+                                fio: matchedSt ? matchedSt.fio : rawFio,
+                                matched: Boolean(matchedSt),
+                                year: schoolYear,
+                                methodTitle: 'Социометрия',
+                                resultText: `Уч:${r.at(2) || 0}, Дел:${r.at(3) || 0}, Маст:${r.at(4) || 0}, Общ:${r.at(5) || 0}, Отв:${r.at(6) || 0}`,
+                                isRisk: Number(r.at(6) || 0) >= 3
+                            });
+                        } else {
+                            for (let c = 2; c < r.length; c++) {
+                                const valStr = String(r.at(c) || '').trim();
+                                if (!valStr) continue;
+                                const mTitle = headers.at(c) || sheetName || `Методика №${c - 1}`;
+                                items.push({
+                                    checked: Boolean(matchedSt),
+                                    fileName: `${entry.name} (${sheetName})`,
+                                    clsId: matchedCls ? matchedCls.id : '',
+                                    clsName: matchedCls ? matchedCls.name : (clsName || 'Не определён'),
+                                    studentId: matchedSt ? matchedSt.id : '',
+                                    fio: matchedSt ? matchedSt.fio : rawFio,
+                                    matched: Boolean(matchedSt),
+                                    year: schoolYear,
+                                    methodTitle: mTitle,
+                                    resultText: valStr,
+                                    isRisk: /риск|низк|высок.*тревож|отверг|дезадапт/i.test(valStr)
+                                });
+                            }
+                        }
+                    });
+                });
             }
 
-            AppCore.triggerDataChange();
-            alert(`Архив загружен! Обработано файлов: ${filesCount}, добавлено архивных записей в карты детей: ${recordsCount}.`);
+            if (items.length === 0) {
+                return alert(`В выбранной папке (файлов: ${filesCount}) не найдено таблиц с результатами для импорта.`);
+            }
+
+            this.pendingArchiveItems = items;
+            this.renderArchivePreviewModal(filesCount);
         } catch (err) {
-            if (err.name !== 'AbortError') alert("Ошибка загрузки архива: " + err.message);
+            if (err.name !== 'AbortError') alert("Ошибка чтения папки архива: " + err.message);
         }
+    },
+    renderArchivePreviewModal(filesCount) {
+        document.querySelectorAll('#modal-archive-preview').forEach(el => el.remove());
+        const items = this.pendingArchiveItems || [];
+        const matchedCount = items.filter(x => x.matched).length;
+        const unmatchedCount = items.length - matchedCount;
+        const selectedCount = items.filter(x => x.checked && x.matched).length;
+
+        const uniqueMethods = [...new Set(items.map(x => x.methodTitle))];
+        const firstYear = items.at(0)?.year || '2024/2025';
+
+        const modal = document.createElement('div');
+        modal.id = 'modal-archive-preview';
+        modal.className = 'modal open';
+        modal.onclick = (e) => { if (e.target === modal) modal.remove(); };
+
+        modal.innerHTML = `
+            <div class="modal-content" style="width:1120px; max-width:97vw; max-height:92vh; display:flex; flex-direction:column; padding:18px;">
+                <div class="modal-header" style="margin-bottom:10px;">
+                    <h3>📚 Проверка и предпросмотр импорта в архив прошлых лет</h3>
+                    <button class="close-btn" onclick="document.getElementById('modal-archive-preview').remove()">✖</button>
+                </div>
+
+                <div style="display:flex; gap:10px; flex-wrap:wrap; align-items:center; background:var(--bg); border:1px solid var(--border); border-radius:8px; padding:10px 12px; margin-bottom:10px; font-size:13px;">
+                    <span>📄 Файлов: <b>${filesCount}</b></span>
+                    <span class="badge" style="background:var(--success); color:#fff;">✅ Найдено в базе: ${matchedCount}</span>
+                    ${unmatchedCount ? `<span class="badge" style="background:#f59e0b; color:#fff;">⚠️ Не найдено по ФИО: ${unmatchedCount}</span>` : ''}
+                    <div style="margin-left:auto; display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+                        <label style="display:flex; align-items:center; gap:5px;"><b>Учебный год для всех:</b>
+                            <input type="text" id="arch-bulk-year" value="${firstYear}" style="width:95px; padding:4px 7px; font-size:12.5px;">
+                        </label>
+                        <button class="btn btn-outline" style="padding:4px 10px; font-size:12px;" onclick="AppStorage.applyBulkArchiveYear()">Применить год</button>
+                    </div>
+                </div>
+
+                ${uniqueMethods.length ? `
+                    <div style="background:var(--bg); border:1px solid var(--border); border-radius:8px; padding:8px 12px; margin-bottom:10px; font-size:12.5px; display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+                        <b>Распознанные методики (можно переименовать сразу для всех строк):</b>
+                        ${uniqueMethods.map((mTitle, mIdx) => `
+                            <div style="display:inline-flex; gap:4px; align-items:center; background:var(--card); border:1px solid var(--border); border-radius:6px; padding:3px 6px;">
+                                <input type="text" id="arch-rename-m-${mIdx}" value="${mTitle.replace(/"/g, '&quot;')}" style="width:170px; font-size:12px; padding:3px 6px;">
+                                <button class="btn btn-outline" style="padding:2px 7px; font-size:11px;" onclick="AppStorage.renameBulkArchiveMethod(${mIdx}, '${mTitle.replace(/'/g, "\\'")}')">ОК</button>
+                            </div>
+                        `).join('')}
+                    </div>
+                ` : ''}
+
+                <div style="overflow-y:auto; flex:1; border:1px solid var(--border); border-radius:8px;">
+                    <table class="data-table" style="margin-top:0; font-size:12.5px;">
+                        <thead>
+                            <tr>
+                                <th style="width:34px; text-align:center;">✔</th>
+                                <th style="width:15%;">Файл / Лист</th>
+                                <th style="width:65px;">Класс</th>
+                                <th style="width:20%;">ФИО ученика</th>
+                                <th style="width:85px;">Год</th>
+                                <th style="width:18%;">Методика</th>
+                                <th>Распознанный результат</th>
+                                <th style="width:55px; text-align:center;">Риск</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            ${items.map((it, idx) => `
+                                <tr style="cursor:default; ${!it.matched ? 'background:rgba(245,158,11,0.09);' : ''}">
+                                    <td align="center">
+                                        <input type="checkbox" ${it.checked ? 'checked' : ''} ${!it.matched ? 'disabled' : ''}
+                                               onchange="AppStorage.pendingArchiveItems[${idx}].checked = this.checked; AppStorage.updateArchiveSelectedBtn();">
+                                    </td>
+                                    <td style="font-size:11.5px; color:var(--muted);">${it.fileName}</td>
+                                    <td><b>${it.clsName}</b></td>
+                                    <td>
+                                        <b>${it.fio}</b>
+                                        ${it.matched ? '<div style="font-size:10.5px; color:var(--success);">✅ В базе школы</div>' : '<div style="font-size:10.5px; color:#b45309;">⚠️ Не найден в классе</div>'}
+                                    </td>
+                                    <td>
+                                        <input type="text" value="${it.year}" onchange="AppStorage.pendingArchiveItems[${idx}].year = this.value.trim()" style="width:100%; font-size:12px; padding:3px 5px;">
+                                    </td>
+                                    <td>
+                                        <input type="text" value="${it.methodTitle.replace(/"/g, '&quot;')}" onchange="AppStorage.pendingArchiveItems[${idx}].methodTitle = this.value.trim()" style="width:100%; font-size:12px; padding:3px 5px;">
+                                    </td>
+                                    <td>
+                                        <input type="text" value="${it.resultText.replace(/"/g, '&quot;')}" onchange="AppStorage.pendingArchiveItems[${idx}].resultText = this.value.trim()" style="width:100%; font-size:12px; padding:3px 5px;">
+                                    </td>
+                                    <td align="center">
+                                        <input type="checkbox" ${it.isRisk ? 'checked' : ''} onchange="AppStorage.pendingArchiveItems[${idx}].isRisk = this.checked">
+                                    </td>
+                                </tr>
+                            `).join('')}
+                        </tbody>
+                    </table>
+                </div>
+
+                <div style="display:flex; justify-content:space-between; align-items:center; margin-top:12px; gap:10px; flex-wrap:wrap;">
+                    <span style="font-size:12px; color:var(--muted);">💡 Строки с пометкой «⚠️ Не найден в классе» не будут записаны — при необходимости сначала проверьте букву класса в названии файла/листа.</span>
+                    <div style="display:flex; gap:8px;">
+                        <button class="btn btn-outline" onclick="document.getElementById('modal-archive-preview').remove()">Отмена</button>
+                        <button id="btn-confirm-archive-import" class="btn btn-success" style="font-weight:600;" onclick="AppStorage.confirmArchiveImport()">
+                            ✅ Записать в архив (${selectedCount} записей)
+                        </button>
+                    </div>
+                </div>
+            </div>`;
+        document.body.appendChild(modal);
+    },
+    applyBulkArchiveYear() {
+        const newYear = (document.getElementById('arch-bulk-year')?.value || '').trim();
+        if (!newYear) return;
+        (this.pendingArchiveItems || []).forEach(it => { it.year = newYear; });
+        const filesCount = new Set((this.pendingArchiveItems || []).map(x => x.fileName)).size;
+        this.renderArchivePreviewModal(filesCount);
+    },
+
+    renameBulkArchiveMethod(mIdx, oldTitle) {
+        const newTitle = (document.getElementById(`arch-rename-m-${mIdx}`)?.value || '').trim();
+        if (!newTitle) return;
+        (this.pendingArchiveItems || []).forEach(it => {
+            if (it.methodTitle === oldTitle) it.methodTitle = newTitle;
+        });
+        const filesCount = new Set((this.pendingArchiveItems || []).map(x => x.fileName)).size;
+        this.renderArchivePreviewModal(filesCount);
+    },
+
+    updateArchiveSelectedBtn() {
+        const btn = document.getElementById('btn-confirm-archive-import');
+        if (!btn) return;
+        const cnt = (this.pendingArchiveItems || []).filter(x => x.checked && x.matched).length;
+        btn.textContent = `✅ Записать в архив (${cnt} записей)`;
+    },
+
+    confirmArchiveImport() {
+        const toSave = (this.pendingArchiveItems || []).filter(x => x.checked && x.matched && x.clsId && x.studentId);
+        if (toSave.length === 0) {
+            return alert("Нет отмеченных записей, сопоставленных с учениками в базе.");
+        }
+
+        const sharedClasses = AppCore.getSharedClasses();
+        let savedCount = 0;
+
+        toSave.forEach(it => {
+            const cls = sharedClasses.find(c => c.id === it.clsId);
+            const st = cls ? (cls.students || []).find(s => s.id === it.studentId) : null;
+            if (!st) return;
+            if (!Array.isArray(st.archiveResults)) st.archiveResults = [];
+
+            st.archiveResults.push({
+                id: 'arch_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+                year: it.year || '2024/2025',
+                methodTitle: it.methodTitle || 'Архивная диагностика',
+                resultText: it.resultText || '',
+                isRisk: Boolean(it.isRisk)
+            });
+            savedCount++;
+        });
+
+        this.pendingArchiveItems = [];
+        document.getElementById('modal-archive-preview')?.remove();
+        AppCore.triggerDataChange();
+        alert(`Готово! В карты обучающихся успешно добавлено ${savedCount} архивных записей.`);
     }
 };
 
+  
